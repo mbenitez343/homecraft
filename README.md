@@ -4,9 +4,13 @@ A homebrew catalogue for rooted LG webOS TVs. I made it because I wanted somethi
 
 ![Homecraft](screenshots/home.png)
 
-Apps are grouped by category on the left. When there are updates they show up at the top, and you can update one app or all of them at once. Homecraft updates itself too.
+Apps are grouped by category on the left. You can sort them A–Z or with your installed ones first, and pin the ones you use most so they stay at the top. Each app's page shows its screenshots and what's new in its latest version.
+
+When there are updates they show up at the top, with their notes, and you can update one app or all of them at once. If you want, Homecraft can update them by itself, though it never touches the Homebrew Channel. Homecraft updates itself too.
 
 You can add repos from the app, or scan a QR code and paste the link from your phone, which is a lot easier than typing with the remote. A GitHub project link also works as a repo. The first time you open it, it brings in the repos you already have in the Homebrew Channel.
+
+There are four styles to pick from in Settings (Classic, Liquid Glass, Material and Mono), and each one has an OLED mode.
 
 It doesn't replace the Homebrew Channel, it runs on top of it. You need a rooted TV with the Homebrew Channel installed.
 
