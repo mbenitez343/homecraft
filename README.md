@@ -1,24 +1,36 @@
 # Homecraft
 
-I wanted something nicer than the Homebrew Channel's app list on my LG TV, so I made this. It's a native app, not a web page, so it's quick with the remote.
+A homebrew catalogue for rooted LG webOS TVs. I made it because I wanted something quicker and nicer to use with the remote than the Homebrew Channel's list.
 
 ![Homecraft](screenshots/home.png)
 
-Apps are sorted into categories on the left. When something has an update it shows up at the top, and you can update everything in one go. Homecraft updates itself the same way.
+Apps are grouped by category on the left. When there are updates they show up at the top, and you can update one app or all of them at once. Homecraft updates itself too.
 
-Adding a repo with the remote is painful, so you can scan a QR code and paste the link from your phone instead. A plain GitHub project link works too, it just takes the latest release. The first time it opens it brings over the repos you already had in the Homebrew Channel.
+You can add repos from the app, or scan a QR code and paste the link from your phone, which is a lot easier than typing with the remote. A GitHub project link also works as a repo. The first time you open it, it brings in the repos you already have in the Homebrew Channel.
 
-It doesn't replace the Homebrew Channel, it runs on top of it. You still need a rooted TV with the Homebrew Channel installed, because that's what actually installs things.
+It doesn't replace the Homebrew Channel, it runs on top of it. You need a rooted TV with the Homebrew Channel installed.
 
-## Installing
+## Install it
 
-In the Homebrew Channel settings, add this repo:
+1. In the Homebrew Channel settings, add this repo:
 
-```
-https://raw.githubusercontent.com/mbenitez343/homecraft/main/repo.json
-```
+   ```
+   https://raw.githubusercontent.com/mbenitez343/homecraft/main/repo.json
+   ```
 
-Then install Homecraft from the list. You can also grab the `.ipk` from [Releases](https://github.com/mbenitez343/homecraft/releases) and install it with webOS Dev Manager. After that it keeps itself up to date.
+2. Install Homecraft from the list.
+
+That's it. From then on it finds its own updates.
+
+You can also download the `.ipk` from [Releases](https://github.com/mbenitez343/homecraft/releases) and install it with webOS Dev Manager.
+
+## For app authors
+
+Homecraft reads the same repo format as the Homebrew Channel, so if your repo works there it works here.
+
+If you want your app in the right category, add `"category"` to it in your `repo.json`. It takes one of: `multimedia`, `internet`, `game`, `launcher`, `screensaver`, `amblight`, `utility` or `system`.
+
+You don't need a repo at all if your app is on GitHub. If your latest release has the `.ipk`, people can add your project link and install it from there.
 
 ## Bugs and ideas
 
@@ -26,4 +38,4 @@ Open an [issue](https://github.com/mbenitez343/homecraft/issues). The source isn
 
 ## License
 
-Free for any noncommercial use ([PolyForm Noncommercial 1.0.0](LICENSE)). The licences for SDL2, Inter and Luma come inside the app.
+Free for any noncommercial use, under the [PolyForm Noncommercial License 1.0.0](LICENSE). The licences for SDL2, Inter and Luma come inside the app.
