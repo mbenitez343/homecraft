@@ -9,22 +9,22 @@
     {
       "id": "io.github.mbenitez343.homecraft",
       "title": "Homecraft",
-      "iconUri": "https://github.com/mbenitez343/homecraft/releases/download/v0.3.7/icon.png",
+      "iconUri": "https://github.com/mbenitez343/homecraft/releases/download/v0.3.8/icon.png",
       "shortDescription": "Homebrew catalogue",
       "manifest": {
         "id": "io.github.mbenitez343.homecraft",
-        "version": "0.3.7",
+        "version": "0.3.8",
         "type": "native",
         "title": "Homecraft",
         "appDescription": "Homebrew catalogue",
-        "iconUri": "https://github.com/mbenitez343/homecraft/releases/download/v0.3.7/icon.png",
+        "iconUri": "https://github.com/mbenitez343/homecraft/releases/download/v0.3.8/icon.png",
         "sourceUrl": "https://github.com/mbenitez343/homecraft",
         "rootRequired": false,
-        "ipkUrl": "https://github.com/mbenitez343/homecraft/releases/download/v0.3.7/io.github.mbenitez343.homecraft_0.3.7_arm.ipk",
+        "ipkUrl": "https://github.com/mbenitez343/homecraft/releases/download/v0.3.8/io.github.mbenitez343.homecraft_0.3.8_arm.ipk",
         "ipkHash": {
-          "sha256": "a327214a5ba4dcd72fa3904fe573dd00677ec1b28beb6a9b87ec8fc97cac3d83"
+          "sha256": "4592e3e7f1970fb118a916e1d8099ddcd56f96ce7a1477e525c9a2754fd18b1a"
         },
-        "ipkSize": 3226530
+        "ipkSize": 3226890
       },
       "pool": "main"
     }
