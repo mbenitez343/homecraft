@@ -1,0 +1,6 @@
+research/
+target/
+.build/
+dist/
+.DS_Store
+__pycache__/

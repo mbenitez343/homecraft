@@ -1,0 +1,433 @@
+//! Homecraft. On the desktop this is the preview: the TV's screens and
+//! renderer, fed from recorded answers (or the real sources with `--live`) and
+//! a simulated Homebrew Channel, so nothing ever touches a TV. `--help` lists
+//! the flags.
+
+mod backend;
+mod cli;
+mod companion;
+mod http;
+mod icons;
+#[cfg(feature = "webos")]
+mod luna;
+mod repos;
+mod script;
+mod self_update;
+mod state;
+#[cfg(feature = "webos")]
+mod webos;
+
+use cli::Args;
+use homecraft_core::config::{Config, ConfigStore, LoadedFrom};
+use homecraft_ui::app::{Action, App, H, Key, W};
+use homecraft_ui::gfx::{Color, Gfx};
+use homecraft_ui::text::Fonts;
+use http::Http;
+use icons::IconStore;
+use sdl2::VideoSubsystem;
+use sdl2::event::Event;
+use sdl2::keyboard::{Keycode, Mod};
+use sdl2::mouse::MouseButton;
+use sdl2::video::{GLProfile, Window};
+use state::{Setup, State};
+use std::sync::mpsc::channel;
+use std::time::Instant;
+
+fn main() {
+    let args = match cli::parse() {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("homecraft: {e} (try --help)");
+            std::process::exit(2);
+        }
+    };
+    if let Err(e) = run(args) {
+        eprintln!("homecraft: {e}");
+        std::process::exit(1);
+    }
+}
+
+/// The TV build: full screen, GLES, the remote and the system keyboard.
+const TV: bool = cfg!(feature = "webos");
+
+fn run(args: Args) -> Result<(), String> {
+    #[cfg(feature = "webos")]
+    webos::prepare_sdl();
+    let sdl = sdl2::init()?;
+    let video = sdl.video()?;
+    let window = open_window(&video, &args)?;
+    let _ctx = window.gl_create_context()?;
+    gl::load_with(|s| video.gl_get_proc_address(s) as *const _);
+    let _ = video.gl_set_swap_interval(1);
+
+    let mut gfx = Gfx::new(TV)?;
+    let mut fonts = Fonts::new();
+    let mut icons = IconStore::new(args.data.join("icons"));
+    let (repos_tx, repos_rx) = channel();
+    let mut st = State::new(setup(&args, repos_tx)?);
+    if let Some(url) = args.add_url.clone() {
+        st.app.offer_source(url);
+    }
+
+    if args.screenshot.is_some() {
+        let shot = script::Shot {
+            st: &mut st,
+            gfx: &mut gfx,
+            fonts: &mut fonts,
+            icons: &mut icons,
+            repos: &repos_rx,
+        };
+        return shot.run(&args);
+    }
+    clean_caches(&args);
+
+    let mut pump = sdl.event_pump()?;
+    let mut keyboard = Keyboard::new(&video);
+    let mut last = Instant::now();
+    let mut dirty = true;
+    loop {
+        // Nothing moving: sleep until an event, but wake to pick up workers' results.
+        let animating = dirty || st.app.update(0.0) || icons.busy();
+        let first = next_event(&mut pump, if animating { 0 } else { 250 });
+        for ev in first
+            .into_iter()
+            .chain(std::iter::from_fn(|| next_event(&mut pump, 0)))
+        {
+            dirty = true;
+            if is_exit(&ev) {
+                return Ok(());
+            }
+            match input(&mut st.app, ev, window.size()) {
+                // Back pressed twice at the top level: leave, as the Exit key does.
+                Some(Action::Exit) => return Ok(()),
+                Some(a) => st.act(a),
+                None => {}
+            }
+        }
+        dirty |= keyboard.sync(&mut st.app);
+        if let Ok(l) = repos_rx.try_recv() {
+            st.loaded(l);
+            dirty = true;
+        }
+        dirty |= st.pump();
+        dirty |= icons.poll(&mut gfx);
+        let now = Instant::now();
+        // Real time, for what counts seconds; animations cap their own step. A
+        // long gap is the TV having stopped the app, not somebody idle.
+        let dt = (now - last).as_secs_f32().min(1.0);
+        last = now;
+        if st.app.update(dt) || dirty {
+            let (dw, dh) = window.drawable_size();
+            let (w, h) = letterbox((dw, dh));
+            gfx.origin = ((dw as i32 - w) / 2, (dh as i32 - h) / 2);
+            draw(&mut gfx, &mut fonts, &mut icons, &mut st.app, w, h);
+            window.gl_swap_window();
+            dirty = false;
+        }
+    }
+}
+
+/// Old saved answers and images go, on a thread of their own.
+fn clean_caches(args: &Args) {
+    if args.live && !args.record {
+        let data = args.data.clone();
+        std::thread::spawn(move || {
+            Http::live(data.join("http")).prune();
+            icons::prune(&data.join("icons"));
+        });
+    }
+}
+
+fn open_window(video: &VideoSubsystem, args: &Args) -> Result<Window, String> {
+    let attr = video.gl_attr();
+    if TV {
+        attr.set_context_profile(GLProfile::GLES);
+        attr.set_context_version(2, 0);
+    } else {
+        attr.set_context_profile(GLProfile::Core);
+        attr.set_context_version(3, 2);
+        attr.set_context_flags().forward_compatible().set();
+    }
+    let mut builder = video.window("Homecraft", args.size.0, args.size.1);
+    builder
+        .opengl()
+        .allow_highdpi()
+        .resizable()
+        .position_centered();
+    if args.screenshot.is_some() {
+        builder.hidden();
+    }
+    if TV {
+        builder.fullscreen();
+    }
+    builder.build().map_err(|e| e.to_string())
+}
+
+/// The largest 16:9 area that fits, so the logical 1920×1080 layout always does.
+fn letterbox((w, h): (u32, u32)) -> (i32, i32) {
+    let (w, h) = if w * 9 > h * 16 {
+        (h * 16 / 9, h)
+    } else {
+        (w, w * 9 / 16)
+    };
+    (w as i32, h as i32)
+}
+
+/// The window closed, the remote's Exit key (Escape on the desktop is Back) or
+/// Cmd/Super+Q.
+fn is_exit(ev: &Event) -> bool {
+    match ev {
+        Event::Quit { .. } => true,
+        Event::KeyDown {
+            keycode: Some(Keycode::Escape),
+            ..
+        } => TV,
+        Event::KeyDown {
+            keycode: Some(Keycode::Q),
+            keymod,
+            ..
+        } => keymod.intersects(Mod::LGUIMOD | Mod::RGUIMOD),
+        _ => false,
+    }
+}
+
+/// Hand an event to the UI. `window` is the window's size in points, which
+/// pointer positions come in.
+fn input(app: &mut App, ev: Event, window: (u32, u32)) -> Option<Action> {
+    // The 16:9 picture, centred in the window.
+    let (ww, wh) = (window.0 as f32, window.1 as f32);
+    let shown = ww.min(wh * W / H);
+    let (left, top) = ((ww - shown) / 2.0, (wh - shown * H / W) / 2.0);
+    let logical = |x: i32, y: i32| ((x as f32 - left) * W / shown, (y as f32 - top) * W / shown);
+    match ev {
+        Event::KeyDown {
+            keycode: Some(k),
+            repeat,
+            ..
+        } => {
+            // Held down, the arrows repeat. OK and Back must not: they would
+            // open an app and press its first button, or leave altogether.
+            let key = key_of(k).filter(|k| !repeat || !matches!(k, Key::Ok | Key::Back));
+            return key.and_then(|k| app.key(k));
+        }
+        Event::TextInput { text, .. } => app.text_input(&text),
+        // The TV keyboard's delete key comes as an empty edit.
+        Event::TextEditing {
+            text,
+            start,
+            length,
+            ..
+        } if text.is_empty() => app.delete_text(start, length),
+        Event::MouseMotion { x, y, .. } => {
+            let (x, y) = logical(x, y);
+            app.pointer_move(x, y);
+        }
+        Event::MouseButtonUp {
+            mouse_btn: MouseButton::Left,
+            x,
+            y,
+            ..
+        } => {
+            let (x, y) = logical(x, y);
+            return app.pointer_click(x, y);
+        }
+        Event::MouseWheel { precise_y, .. } => app.wheel(precise_y),
+        _ => {}
+    }
+    None
+}
+
+/// Text input. On the desktop it stays on, so typing anywhere starts a search.
+/// On the TV starting it opens the system keyboard over the app, so it follows
+/// the text field that has the cursor.
+struct Keyboard {
+    input: sdl2::keyboard::TextInputUtil,
+    open: bool,
+}
+
+impl Keyboard {
+    fn new(video: &VideoSubsystem) -> Self {
+        let input = video.text_input();
+        if TV {
+            input.stop();
+        } else {
+            input.start();
+        }
+        Keyboard { input, open: false }
+    }
+
+    /// Returns true if the UI changed.
+    fn sync(&mut self, app: &mut App) -> bool {
+        if !TV {
+            return false;
+        }
+        // SDL-webOS turns text input off when its keyboard is dismissed,
+        // without always sending a key for it.
+        let dismissed = self.open && !self.input.is_active();
+        if dismissed {
+            app.keyboard_closed();
+        }
+        let want = app.typing();
+        if want != self.open {
+            if want {
+                self.input.start();
+            } else {
+                self.input.stop();
+            }
+            self.open = want;
+        }
+        dismissed
+    }
+}
+
+/// Where the config and caches live, and the config to start from.
+fn setup(args: &Args, repos_tx: std::sync::mpsc::Sender<repos::Loaded>) -> Result<Setup, String> {
+    let headless = args.screenshot.is_some();
+    let http = if args.record {
+        Http::live(args.fixtures.clone())
+    } else if args.live {
+        Http::live(args.data.join("http"))
+    } else {
+        Http::offline(args.fixtures.clone())
+    };
+    // Live and offline previews keep separate configs, so one does not leak into the other.
+    let store = ConfigStore::new(args.data.join(if args.live {
+        "config"
+    } else {
+        "config-fixtures"
+    }));
+    let mut loaded = store.load();
+    for w in &loaded.warnings {
+        eprintln!("[config] {w}");
+    }
+    let backend = backend();
+    // A first start takes over the Homebrew Channel's repositories.
+    // Screenshots start from the same fresh config every time.
+    let mut imported = None;
+    if headless || loaded.from == LoadedFrom::Fresh {
+        loaded.config = Config::default();
+        let found = backend.hbc_settings(&args.data);
+        if let Err(e) = &found {
+            eprintln!("[config] Homebrew Channel repositories not imported: {e}");
+        }
+        let n = found.map(|json| json.map_or(0, |j| loaded.config.import_hbc(&j)));
+        if !headless {
+            imported = Some(n);
+            store
+                .save(&loaded.config)
+                .map_err(|e| format!("saving config: {e}"))?;
+        }
+    }
+    Ok(Setup {
+        backend,
+        imported,
+        badge: match (TV, self_update::feed()) {
+            (false, _) => Some("preview"),
+            // Built by hand: it will not find its own updates.
+            (true, None) => Some("test_build"),
+            (true, Some(_)) => None,
+        },
+        lang: args.lang.clone(),
+        http,
+        store,
+        config: loaded.config,
+        persist: !headless,
+        repos_d: args.data.join("repos.d"),
+        repos_tx,
+    })
+}
+
+#[cfg(feature = "webos")]
+fn backend() -> Box<dyn backend::Backend> {
+    Box::new(webos::Hbc)
+}
+
+#[cfg(not(feature = "webos"))]
+fn backend() -> Box<dyn backend::Backend> {
+    Box::new(backend::Simulated::new())
+}
+
+/// The next event, waiting up to `wait_ms` for one (0: do not wait).
+fn next_event(pump: &mut sdl2::EventPump, wait_ms: u32) -> Option<Event> {
+    #[cfg(feature = "webos")]
+    {
+        let _ = pump;
+        webos::next_event(wait_ms as i32)
+    }
+    #[cfg(not(feature = "webos"))]
+    if wait_ms > 0 {
+        pump.wait_event_timeout(wait_ms)
+    } else {
+        pump.poll_event()
+    }
+}
+
+/// One frame. Drawn twice if the glyph atlas filled up halfway through.
+pub fn draw(
+    gfx: &mut Gfx,
+    fonts: &mut Fonts,
+    icons: &mut IconStore,
+    app: &mut App,
+    w: i32,
+    h: i32,
+) {
+    for _ in 0..2 {
+        fonts.wiped = false;
+        gfx.begin(w, h, W, H, Color::hex(0x0c0e12));
+        app.draw(gfx, fonts, icons);
+        gfx.flush();
+        if !fonts.wiped {
+            break;
+        }
+    }
+}
+
+fn key_of(k: Keycode) -> Option<Key> {
+    Some(match k {
+        Keycode::Up => Key::Up,
+        Keycode::Down => Key::Down,
+        Keycode::Left => Key::Left,
+        Keycode::Right => Key::Right,
+        Keycode::Return | Keycode::KpEnter => Key::Ok,
+        Keycode::Escape | Keycode::AcBack => Key::Back,
+        Keycode::Backspace => Key::Backspace,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use homecraft_ui::i18n::Strings;
+
+    fn press(k: Keycode, repeat: bool) -> Event {
+        Event::KeyDown {
+            timestamp: 0,
+            window_id: 0,
+            keycode: Some(k),
+            scancode: None,
+            keymod: Mod::empty(),
+            repeat,
+        }
+    }
+
+    #[test]
+    fn holding_back_does_not_leave_the_app() {
+        let mut app = App::new(Strings::new("en"));
+        let size = (1920, 1080);
+        input(&mut app, press(Keycode::Left, false), size);
+        assert_eq!(input(&mut app, press(Keycode::Escape, false), size), None);
+        assert_eq!(input(&mut app, press(Keycode::Escape, true), size), None);
+        assert_eq!(
+            input(&mut app, press(Keycode::Escape, false), size),
+            Some(Action::Exit)
+        );
+    }
+
+    #[test]
+    fn the_picture_is_the_largest_16_9_that_fits() {
+        assert_eq!(letterbox((1920, 1080)), (1920, 1080));
+        assert_eq!(letterbox((1920, 1200)), (1920, 1080));
+        assert_eq!(letterbox((2000, 900)), (1600, 900));
+    }
+}

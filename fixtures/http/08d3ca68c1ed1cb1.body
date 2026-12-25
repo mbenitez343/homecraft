@@ -1,0 +1,50 @@
+{
+  "paging": {
+    "page": 1,
+    "count": 2,
+    "maxPage": 1,
+    "itemsTotal": 2
+  },
+  "packages": [
+    {
+      "id": "youtube.leanback.v4",
+      "title": "YouTube AdFree",
+      "description": "YouTube AdFree",
+      "iconUri": "https://raw.githubusercontent.com/NicholasBly/youtube-webos/main/assets/icon.png",
+      "manifest": {
+        "id": "youtube.leanback.v4",
+        "version": "0.8.5",
+        "type": "web",
+        "title": "YouTube AdFree",
+        "appDescription": "YouTube AdFree",
+        "iconUri": "https://raw.githubusercontent.com/NicholasBly/youtube-webos/main/assets/icon.png",
+        "sourceUrl": "https://github.com/NicholasBly/youtube-webos",
+        "rootRequired": false,
+        "ipkUrl": "https://github.com/NicholasBly/youtube-webos/releases/download/0.8.5/youtube.leanback.v4_0.8.5_all.ipk",
+        "ipkHash": {
+          "sha256": "41b8a13e57093b120f47548befc919dc1b65e12440b610609988bab51a0f6128"
+        }
+      }
+    },
+    {
+      "id": "youtube.leanback.v4.webos22",
+      "title": "YouTube AdFree (webOS 22+)",
+      "description": "YouTube AdFree for webOS 22 and newer. Lighter optimized build supporting newer hardware.",
+      "iconUri": "https://raw.githubusercontent.com/NicholasBly/youtube-webos/main/assets/icon.png",
+      "manifest": {
+        "id": "youtube.leanback.v4.webos22",
+        "version": "0.8.5",
+        "type": "web",
+        "title": "YouTube AdFree (webOS 22+)",
+        "appDescription": "YouTube AdFree for webOS 22 and newer. Lighter optimized build supporting newer hardware.",
+        "iconUri": "https://raw.githubusercontent.com/NicholasBly/youtube-webos/main/assets/icon.png",
+        "sourceUrl": "https://github.com/NicholasBly/youtube-webos",
+        "rootRequired": false,
+        "ipkUrl": "https://github.com/NicholasBly/youtube-webos/releases/download/0.8.5/youtube.leanback.v4_0.8.5_all_webOS22%2B.ipk",
+        "ipkHash": {
+          "sha256": "fca8855b7155aceb1d930002a4dd11e49b67e509e97e63b9b6e6f8d348dad987"
+        }
+      }
+    }
+  ]
+}

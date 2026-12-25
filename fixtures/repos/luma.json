@@ -1,0 +1,32 @@
+{
+  "paging": {
+    "page": 1,
+    "count": 1,
+    "maxPage": 1,
+    "itemsTotal": 1
+  },
+  "packages": [
+    {
+      "id": "com.ecklf.luma",
+      "title": "Luma",
+      "shortDescription": "A remote-first native webOS launcher.",
+      "fullDescriptionUrl": "https://github.com/ecklf/lg-luma/releases/download/v2.9.0/description.html",
+      "iconUri": "https://github.com/ecklf/lg-luma/releases/download/v2.9.0/app-icon-large.png",
+      "manifest": {
+        "id": "com.ecklf.luma",
+        "version": "2.9.0",
+        "type": "native",
+        "title": "Luma",
+        "appDescription": "A remote-first native webOS launcher.",
+        "iconUri": "https://github.com/ecklf/lg-luma/releases/download/v2.9.0/app-icon-large.png",
+        "sourceUrl": "https://github.com/ecklf/lg-luma",
+        "rootRequired": true,
+        "ipkUrl": "https://github.com/ecklf/lg-luma/releases/download/v2.9.0/com.ecklf.luma_2.9.0_arm.ipk",
+        "ipkHash": {
+          "sha256": "fa555efaa497389864967202bfb6a40951e289c743ad43a16ff401d9ef4fe9ef"
+        },
+        "ipkSize": 35215454
+      }
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "id": "io.github.rorygallagher2024.lg-webos-dashboard",
+  "version": "0.173.0",
+  "type": "web",
+  "title": "Glasshouse",
+  "appDescription": "Own the glass. Dashboard, privacy controls and Home Assistant bridge for rooted LG TVs",
+  "iconUri": "https://raw.githubusercontent.com/rorygallagher2024/glasshouse/main/server/assets/dashboard-app/assets/icon130.png",
+  "sourceUrl": "https://github.com/rorygallagher2024/glasshouse",
+  "rootRequired": true,
+  "ipkUrl": "io.github.rorygallagher2024.lg-webos-dashboard_0.173.0_all.ipk",
+  "ipkHash": {
+    "sha256": "f6da668baf42f5036eed91b08cfa273e38a91943e6f0bcee46390f8acc443170"
+  }
+}

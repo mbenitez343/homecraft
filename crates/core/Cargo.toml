@@ -1,0 +1,17 @@
+[package]
+name = "homecraft-core"
+description = "Repo index, catalog and persistent config. No SDL, no Luna: tests run on the host."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+# Reads a copy of WebAppMgr's localStorage to import the Homebrew Channel's repos.
+rusty-leveldb = "4.0.2"
+
+[dev-dependencies]
+tempfile = "3"

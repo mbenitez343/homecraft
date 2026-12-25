@@ -1,0 +1,259 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/" xml:lang="en-US">
+  <id>tag:github.com,2008:https://github.com/asdf17128/bili-webos/releases</id>
+  <link type="text/html" rel="alternate" href="https://github.com/asdf17128/bili-webos/releases"/>
+  <link type="application/atom+xml" rel="self" href="https://github.com/asdf17128/bili-webos/releases.atom"/>
+  <title>Release notes from bili-webos</title>
+  <updated>2026-10-28T12:13:35Z</updated>
+  <entry>
+    <id>tag:github.com,2008:Repository/1195081214/v2.5.1-riskfix.4</id>
+    <updated>2026-10-28T12:14:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/asdf17128/bili-webos/releases/tag/v2.5.1-riskfix.4"/>
+    <title>Test only: 2.5.1 riskfix.4</title>
+    <content type="html">&lt;p&gt;供 &lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;5941993138&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/asdf17128/bili-webos/issues/51&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/issues/51/hovercard&quot; href=&quot;https://github.com/asdf17128/bili-webos/issues/51&quot;&gt;#51&lt;/a&gt;、&lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;6024807938&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/asdf17128/bili-webos/issues/57&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/issues/57/hovercard&quot; href=&quot;https://github.com/asdf17128/bili-webos/issues/57&quot;&gt;#57&lt;/a&gt;、&lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;6059764935&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/asdf17128/bili-webos/issues/61&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/issues/61/hovercard&quot; href=&quot;https://github.com/asdf17128/bili-webos/issues/61&quot;&gt;#61&lt;/a&gt;、&lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;6061366791&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/asdf17128/bili-webos/issues/62&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/issues/62/hovercard&quot; href=&quot;https://github.com/asdf17128/bili-webos/issues/62&quot;&gt;#62&lt;/a&gt; 跟进播放问题的 &lt;strong&gt;2.5.1 riskfix.4&lt;/strong&gt; 测试包。&lt;/p&gt;
+&lt;h3&gt;改动&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;画质切换被接口拒绝时显示对应的验证、地区或权限提示，避免全部归为普通切换失败。&lt;/li&gt;
+&lt;li&gt;诊断增加 quality-switch：请求/选中/成功加载画质、失败阶段、帧率、杜比 profile 以及媒体错误码。恢复原画质不会抹去本次切换失败记录。&lt;/li&gt;
+&lt;li&gt;增加固定设备 cookie 字段的存在/缺失标记，不含值、账号或视频链接。&lt;/li&gt;
+&lt;li&gt;保留此前 WBI 取流、恢复记录及反馈二维码导航修复。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;复测&lt;/h3&gt;
+&lt;p&gt;覆盖安装后确认版本。切换失败后先不要再切其他画质，直接打开网络诊断，将扫码报告回复原 issue；番剧请在失败后直接生成报告，并另附具体剧集链接。无需反复重建设备标识。&lt;/p&gt;
+&lt;p&gt;230 项单元测试通过、1 项外部杜比样本测试跳过；7 项报告测试通过；20 个不同的播放器模拟场景通过，覆盖画质恢复、会员/杜比、番剧成功/地区限制/验证失败；11 组诊断和最大报告二维码解码通过。构建打包通过。本轮没有真机验证，也没有证明间歇验证、番剧和杜比现场问题已全部修复。&lt;/p&gt;
+&lt;p&gt;正式版和 Homebrew 保持 2.5.1。尚未加入 ExClimbWuzhi 激活，等待报告者脱敏实现及分步对照。&lt;/p&gt;</content>
+    <author>
+      <name>asdf17128</name>
+    </author>
+    <media:thumbnail height="30" width="30" url="https://avatars.githubusercontent.com/u/7056394?s=60&amp;v=4"/>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1195081214/v2.5.1-riskfix.3</id>
+    <updated>2026-10-27T12:20:09Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/asdf17128/bili-webos/releases/tag/v2.5.1-riskfix.3"/>
+    <title>Test only: 2.5.1 riskfix.3</title>
+    <content type="html">&lt;p&gt;供 &lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;6026755117&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/asdf17128/bili-webos/issues/58&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/issues/58/hovercard&quot; href=&quot;https://github.com/asdf17128/bili-webos/issues/58&quot;&gt;#58&lt;/a&gt;、&lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;6053131844&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/asdf17128/bili-webos/issues/60&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/issues/60/hovercard&quot; href=&quot;https://github.com/asdf17128/bili-webos/issues/60&quot;&gt;#60&lt;/a&gt; 复测的 &lt;strong&gt;2.5.1 riskfix.3&lt;/strong&gt; 测试包。&lt;/p&gt;
+&lt;h3&gt;改动&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;修复网络诊断里按遥控器「下」跳过反馈二维码按钮的问题；上下方向都能正常到达。&lt;/li&gt;
+&lt;li&gt;生成二维码后自动将二维码移入屏幕，生成失败时显示拍照反馈提示。&lt;/li&gt;
+&lt;li&gt;明确区分最近一次真实播放和诊断测试视频，避免混淆结果。&lt;/li&gt;
+&lt;li&gt;包含 riskfix.2 的 WBI 取流、旧接口对照和恢复记录。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;复测&lt;/h3&gt;
+&lt;ol&gt;
+&lt;li&gt;覆盖安装 IPK，在设置中确认 2.5.1 riskfix.3；无需卸载或重新登录。&lt;/li&gt;
+&lt;li&gt;播放之前失败的视频；若仍失败，不重启 App，也先不要播放其他视频，直接进入设置 → 网络诊断。&lt;/li&gt;
+&lt;li&gt;诊断完成后按「下」选中「生成反馈二维码」，按确认，扫码将报告回复原 issue。&lt;/li&gt;
+&lt;li&gt;请另附能播、不能播的视频链接各一条，以及同账号、同家庭网络下官方客户端是否能播放失败的视频。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;本地 227 项单元测试通过（1 项外部杜比样本测试跳过），11 组浏览器诊断与二维码解码测试及最大报告测试通过，构建打包通过。本轮没有真机验证；部分视频受验证限制的原因仍需复现信息，不能视为已全部修复。正式更新渠道仍为 2.5.1。&lt;/p&gt;</content>
+    <author>
+      <name>asdf17128</name>
+    </author>
+    <media:thumbnail height="30" width="30" url="https://avatars.githubusercontent.com/u/7056394?s=60&amp;v=4"/>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1195081214/v2.5.1-riskfix.2</id>
+    <updated>2026-10-26T14:39:49Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/asdf17128/bili-webos/releases/tag/v2.5.1-riskfix.2"/>
+    <title>Test only: 2.5.1 riskfix.2</title>
+    <content type="html">&lt;p&gt;供 &lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;6024807938&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/asdf17128/bili-webos/issues/57&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/issues/57/hovercard&quot; href=&quot;https://github.com/asdf17128/bili-webos/issues/57&quot;&gt;#57&lt;/a&gt;、&lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;6026755117&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/asdf17128/bili-webos/issues/58&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/issues/58/hovercard&quot; href=&quot;https://github.com/asdf17128/bili-webos/issues/58&quot;&gt;#58&lt;/a&gt; 复测登录播放的 &lt;strong&gt;2.5.1 riskfix.2&lt;/strong&gt;，不是正式更新。&lt;/p&gt;
+&lt;h3&gt;改动&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;普通视频改用 WBI 取流接口，保留登录和原来的会员画质参数。&lt;/li&gt;
+&lt;li&gt;新接口诊断失败时，增加同片源、同参数的旧接口对照，报告标明 endpoint=wbi/legacy。&lt;/li&gt;
+&lt;li&gt;保留上一测试包的冷却按钮修复及恢复记录；诊断不触发设备重建。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;请这样测试&lt;/h3&gt;
+&lt;ol&gt;
+&lt;li&gt;下载带 riskfix.2 的 IPK，使用 webOS Dev Manager 等工具覆盖安装；无需卸载或退出账号。&lt;/li&gt;
+&lt;li&gt;设置 → 关于确认 &lt;strong&gt;2.5.1 riskfix.2&lt;/strong&gt;。&lt;/li&gt;
+&lt;li&gt;保持登录，播放之前失败的视频一次，无需主动重建设备标识或反复扫码。&lt;/li&gt;
+&lt;li&gt;若仍失败，先别重启 App，打开设置 → 网络诊断，将新版报告贴回原 issue。请保留 playurl、playurl_legacy、previous-recovery 和 attempt 行；不存在的行不用补。&lt;/li&gt;
+&lt;li&gt;如恢复，请反馈是否能正常起播以及可选画质。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;本地签名/接口路径、诊断、会员画质及失败处理测试通过；公开片源匿名联网对照正常，但不能证明受影响账号已恢复。正式版和 Homebrew 仍为 2.5.1。可以覆盖安装正式版回退。&lt;/p&gt;</content>
+    <author>
+      <name>asdf17128</name>
+    </author>
+    <media:thumbnail height="30" width="30" url="https://avatars.githubusercontent.com/u/7056394?s=60&amp;v=4"/>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1195081214/v2.5.1-riskfix.1</id>
+    <updated>2026-10-26T06:32:49Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/asdf17128/bili-webos/releases/tag/v2.5.1-riskfix.1"/>
+    <title>Test only: 2.5.1 riskfix.1</title>
+    <content type="html">&lt;p&gt;供 &lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;6024807938&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/asdf17128/bili-webos/issues/57&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/issues/57/hovercard&quot; href=&quot;https://github.com/asdf17128/bili-webos/issues/57&quot;&gt;#57&lt;/a&gt;、&lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;6026755117&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/asdf17128/bili-webos/issues/58&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/issues/58/hovercard&quot; href=&quot;https://github.com/asdf17128/bili-webos/issues/58&quot;&gt;#58&lt;/a&gt; 排查登录后播放失败的测试版本：&lt;strong&gt;2.5.1 riskfix.1&lt;/strong&gt;。&lt;/p&gt;
+&lt;p&gt;这不是正式更新，目前尚未确认能解决两位报告者的 &lt;code&gt;-351&lt;/code&gt;。正式版与 Homebrew 仍为 2.5.1。&lt;/p&gt;
+&lt;h3&gt;本次改动&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;账号修复页面显示动态冷却倒计时，结束后自动检查按钮状态。&lt;/li&gt;
+&lt;li&gt;网络诊断不再自动重建设备标识或消耗冷却窗口。&lt;/li&gt;
+&lt;li&gt;保留上一次实际恢复及前后取流结果，避免被后续冷却错误覆盖。&lt;/li&gt;
+&lt;li&gt;识别设备标识未变化，并标明 CDN 测试所用片源来源。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;安装与测试&lt;/h3&gt;
+&lt;ol&gt;
+&lt;li&gt;下载下方名称含 &lt;code&gt;riskfix.1&lt;/code&gt; 的 IPK，用 webOS Dev Manager 等工具覆盖安装；无需先卸载或退出账号。不要通过 Homebrew 查找这个测试包。&lt;/li&gt;
+&lt;li&gt;启动后在设置 → 关于确认显示 &lt;strong&gt;2.5.1 riskfix.1&lt;/strong&gt;（系统包版本仍为 2.5.1）。&lt;/li&gt;
+&lt;li&gt;若账号修复显示冷却，请等倒计时结束，观察“重建设备标识”是否恢复可点击。无需连续重建。&lt;/li&gt;
+&lt;li&gt;保持登录，手动播放之前失败的视频一次。无论成功还是失败，请记录结果。&lt;/li&gt;
+&lt;li&gt;若仍失败，请暂时不要重启 App，在设置 → 网络诊断中预览并生成二维码，把新版诊断贴回原 issue。重点是 &lt;code&gt;previous-recovery&lt;/code&gt;、&lt;code&gt;previous-attempt1/2&lt;/code&gt; 和本次 &lt;code&gt;attempt1/2&lt;/code&gt;；如果缺少这些行，也请原样反馈。&lt;/li&gt;
+&lt;li&gt;请附电视型号、webOS 版本，以及未登录时是否仍能播放（已有对照结果即可，不必为了测试反复退出登录）。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;无需提供 Cookie、登录二维码、设备标识或完整签名播放地址。若测试版本出现新问题，可覆盖安装正式版 2.5.1。&lt;/p&gt;
+&lt;p&gt;本地单元测试、浏览器模拟和隔离服务测试已通过；尚未在报告者设备验证。代码与验证范围见 PR &lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;6034554571&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/asdf17128/bili-webos/issues/59&quot; data-hovercard-type=&quot;pull_request&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/pull/59/hovercard&quot; href=&quot;https://github.com/asdf17128/bili-webos/pull/59&quot;&gt;#59&lt;/a&gt;。&lt;/p&gt;</content>
+    <author>
+      <name>asdf17128</name>
+    </author>
+    <media:thumbnail height="30" width="30" url="https://avatars.githubusercontent.com/u/7056394?s=60&amp;v=4"/>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1195081214/v2.5.1</id>
+    <updated>2026-10-24T18:04:02Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/asdf17128/bili-webos/releases/tag/v2.5.1"/>
+    <title>v2.5.1</title>
+    <content type="html">&lt;h2&gt;新功能与改进&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;透明播放控制栏&lt;/strong&gt;：渐变背景保留更多视频画面，加重文字、细黑边和图标阴影提升明亮画面下的可读性，兼顾大字号与评论侧栏。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;两排视频推荐&lt;/strong&gt;：向下操作可展开两排完整视频卡片，显示 16:9 封面、标题、UP 主和播放信息；支持遥控器与滚轮逐排浏览，展开、收起和滚动加入过渡动画。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;UP 主粉丝数&lt;/strong&gt;：播放控制栏显示 UP 主的公开粉丝数量，与控制栏同步淡出，重新打开时保持显示稳定。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;不感兴趣&lt;/strong&gt;：长按推荐卡片，可分别选择「当前视频」或「UP 主」。支持本机隐藏与恢复；满足账号和推荐条件时可提交官方反馈，并提供明确确认。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;账号修复&lt;/strong&gt;：设置中新增统一入口，可检查登录状态、刷新临时签名缓存、重建设备标识或重新扫码登录。重建设备标识保留登录状态，重复修复有五分钟冷却提示。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;更清楚的诊断反馈&lt;/strong&gt;：提交前可预览报告，再主动生成反馈二维码；补充播放失败阶段、错误码和恢复结果，方便排查问题，同时过滤账号凭据和签名地址等敏感信息。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2&gt;修复&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;修复粉丝数提前消失、重新打开控制栏时闪空的问题。&lt;/li&gt;
+&lt;li&gt;修复推荐区重新展开后的焦点可见性，改善展开与收起时的动画连续性。&lt;/li&gt;
+&lt;li&gt;浏览推荐时暂时隐藏字幕，收起后恢复，避免字幕被挤出屏幕。&lt;/li&gt;
+&lt;li&gt;修复播放签名缓存和设备标识兼容问题，完善播放风控后的恢复流程。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2&gt;English&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Transparent playback controls&lt;/strong&gt; with stronger text and icon outlines for better readability over bright video, including large-text and comment-sidebar layouts.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Two rows of full-size recommendations&lt;/strong&gt; with 16:9 covers, titles and creator information. Browse by remote or wheel with animated expansion, collapse and row scrolling.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Creator follower counts&lt;/strong&gt; in the player, fading together with the controls without blinking when reopened.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;“Not interested” for videos or creators&lt;/strong&gt; from the recommendation card&#39;s long-press menu, with local hiding/restoration and confirmed official feedback when available.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Account repair in Settings&lt;/strong&gt; for checking login, refreshing temporary signing data, rebuilding device identity while keeping login, or signing in again. Repeated repairs show a five-minute cooldown.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Previewable diagnostic reports&lt;/strong&gt; with playback failure stages, error codes and recovery results, while filtering credentials and signed URLs.&lt;/li&gt;
+&lt;li&gt;Fixes for recommendation focus, subtitle visibility while browsing, signing-cache handling and device-identity compatibility.&lt;/li&gt;
+&lt;/ul&gt;</content>
+    <author>
+      <name>asdf17128</name>
+    </author>
+    <media:thumbnail height="30" width="30" url="https://avatars.githubusercontent.com/u/7056394?s=60&amp;v=4"/>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1195081214/v2.5.0</id>
+    <updated>2026-10-24T13:08:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/asdf17128/bili-webos/releases/tag/v2.5.0"/>
+    <title>v2.5.0: Merge pull request #54 from asdf17128/codex/diagnostic-context-20261024</title>
+    <content type="html">&lt;p&gt;feat: release 2.5.0 controls, recommendation feedback and account repair&lt;/p&gt;</content>
+    <author>
+      <name>asdf17128</name>
+    </author>
+    <media:thumbnail height="30" width="30" url="https://avatars.githubusercontent.com/u/7056394?s=60&amp;v=4"/>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1195081214/v2.4.1</id>
+    <updated>2026-10-24T08:52:39Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/asdf17128/bili-webos/releases/tag/v2.4.1"/>
+    <title>v2.4.1</title>
+    <content type="html">&lt;h2&gt;播放风控恢复&lt;/h2&gt;
+&lt;p&gt;针对 &lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;5884575877&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/asdf17128/bili-webos/issues/50&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/issues/50/hovercard&quot; href=&quot;https://github.com/asdf17128/bili-webos/issues/50&quot;&gt;#50&lt;/a&gt;、&lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;5941993138&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/asdf17128/bili-webos/issues/51&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/issues/51/hovercard&quot; href=&quot;https://github.com/asdf17128/bili-webos/issues/51&quot;&gt;#51&lt;/a&gt;、&lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;5971571621&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/asdf17128/bili-webos/issues/52&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/issues/52/hovercard&quot; href=&quot;https://github.com/asdf17128/bili-webos/issues/52&quot;&gt;#52&lt;/a&gt; 报告的「登录正常但全部视频无法播放」：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;UGC、WBI、PGC 取流遇到 -351 / -352，或 code=0 但只有 v_voucher 无视频流时，尝试更新设备标识并重试一次。&lt;/li&gt;
+&lt;li&gt;并发共享刷新、5 分钟冷却持久化；刷新失败保留原标识，账号登录不受清理。&lt;/li&gt;
+&lt;li&gt;设置新增「重置设备标识」，用于保留登录的手动排查。电视端统一管理设备标识，直播使用服务当前值。&lt;/li&gt;
+&lt;li&gt;诊断报告保留原始错误码和 voucher 有无；不再只剩 “B”，也不把取流失败误报成拿不到 cid。不导出 voucher 内容。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;感谢 &lt;a class=&quot;user-mention notranslate&quot; data-hovercard-type=&quot;user&quot; data-hovercard-url=&quot;/users/nie-yuki/hovercard&quot; data-octo-click=&quot;hovercard-link-click&quot; data-octo-dimensions=&quot;link_type:self&quot; href=&quot;https://github.com/nie-yuki&quot;&gt;@nie-yuki&lt;/a&gt; 在 &lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;5941993138&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/asdf17128/bili-webos/issues/51&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/issues/51/hovercard&quot; href=&quot;https://github.com/asdf17128/bili-webos/issues/51&quot;&gt;#51&lt;/a&gt; 提供设备标识替换的对照过程。&lt;/p&gt;
+&lt;p&gt;这是设备标识相关故障的恢复措施，不保证解除账号、地区或运营商限制。报告者原设备的结果仍待确认；&lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;5884575877&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/asdf17128/bili-webos/issues/50&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/issues/50/hovercard&quot; href=&quot;https://github.com/asdf17128/bili-webos/issues/50&quot;&gt;#50&lt;/a&gt;、&lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;5941993138&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/asdf17128/bili-webos/issues/51&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/issues/51/hovercard&quot; href=&quot;https://github.com/asdf17128/bili-webos/issues/51&quot;&gt;#51&lt;/a&gt;、&lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;5971571621&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/asdf17128/bili-webos/issues/52&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/issues/52/hovercard&quot; href=&quot;https://github.com/asdf17128/bili-webos/issues/52&quot;&gt;#52&lt;/a&gt; 保留跟进。&lt;/p&gt;
+&lt;p&gt;测试详情见 &lt;a href=&quot;https://github.com/asdf17128/bili-webos/blob/v2.4.1/docs/RELEASE-2.4.1.md&quot;&gt;2.4.1 验收记录&lt;/a&gt;。本轮没有进行长时间耐久测试。&lt;/p&gt;
+&lt;h2&gt;Playback verification recovery&lt;/h2&gt;
+&lt;p&gt;Adds a single, rate-limited device-identity refresh for recognized UGC/WBI/PGC playback verification failures, plus a manual reset that preserves login. Diagnostics retain error codes and voucher presence without exposing voucher contents, and distinguish missing media from missing video metadata.&lt;/p&gt;
+&lt;p&gt;This does not guarantee removal of account, regional or ISP restrictions. Reporter-side confirmation remains pending. See the validation report for test coverage and limits.&lt;/p&gt;</content>
+    <author>
+      <name>asdf17128</name>
+    </author>
+    <media:thumbnail height="30" width="30" url="https://avatars.githubusercontent.com/u/7056394?s=60&amp;v=4"/>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1195081214/v2.4.0</id>
+    <updated>2026-10-14T15:36:16Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/asdf17128/bili-webos/releases/tag/v2.4.0"/>
+    <title>v2.4.0</title>
+    <content type="html">&lt;h2&gt;会员播放与稳定性&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;设置新增「Nerd 信息」开关，默认隐藏音频编码、分辨率、CDN、媒体下载统计等技术信息；普通清晰度操作保留。&lt;/li&gt;
+&lt;li&gt;大会员身份标识；默认「自动 · 最高可用」，结合账号权限、片源和电视能力选择画质，支持手动档位记忆。&lt;/li&gt;
+&lt;li&gt;修复影院宽 4K 被降至 1080P、画质切换失败后恢复异常；杜比视界和音轨独立选择，优先可用 E-AC-3 / FLAC。&lt;/li&gt;
+&lt;li&gt;合并 &lt;a class=&quot;user-mention notranslate&quot; data-hovercard-type=&quot;user&quot; data-hovercard-url=&quot;/users/SSSS-VIII/hovercard&quot; data-octo-click=&quot;hovercard-link-click&quot; data-octo-dimensions=&quot;link_type:self&quot; href=&quot;https://github.com/SSSS-VIII&quot;&gt;@SSSS-VIII&lt;/a&gt; 的 PR &lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;4918337451&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/asdf17128/bili-webos/issues/17&quot; data-hovercard-type=&quot;pull_request&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/pull/17/hovercard&quot; href=&quot;https://github.com/asdf17128/bili-webos/pull/17&quot;&gt;#17&lt;/a&gt;：受审计的特定 4K120 杜比片源可按 60fps 播放；不把该转换套用于所有视频。&lt;/li&gt;
+&lt;li&gt;修复退出登录后服务仍保留登录权限，以及 webOS 4.x 列表封面不显示、媒体代理端口冲突。&lt;/li&gt;
+&lt;li&gt;改善致命播放错误、直播卡顿及 CDN 故障后的有限恢复；保留接口原始签名备用地址。&lt;/li&gt;
+&lt;li&gt;清理播放器、直播弹幕和服务订阅，补齐网络请求与匿名指纹初始化超时；更新检查增加备用来源。&lt;/li&gt;
+&lt;li&gt;README 分为中文、英文，历史更新移入 CHANGELOG；增加家庭网络诊断与稳定性测试文档。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;注意&lt;/h3&gt;
+&lt;p&gt;旧版未标记的默认 1080P 偏好迁移为自动；新版明确手选的档位会保留。最高可用依赖账号、片源与设备能力，4K 电视不强开 8K。杜比视界不意味着视频必有杜比音轨；E-AC-3 标签也不等于已认证音响输出 Atmos。海外 CDN 403、账号风控和报告者设备上的特定问题仍需现场复验。&lt;/p&gt;
+&lt;p&gt;本轮记录过一次暂停状态下 4K→Profile 5 切换未在 25 秒内完成，后续同包专项及连续 6 轮切换通过；首次原因尚未确定，继续在 &lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;5519255424&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/asdf17128/bili-webos/issues/33&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/issues/33/hovercard&quot; href=&quot;https://github.com/asdf17128/bili-webos/issues/33&quot;&gt;#33&lt;/a&gt; 跟踪。&lt;/p&gt;
+&lt;p&gt;本次完成短时回归与播放循环；长时间耐久测试按用户要求留到下次。&lt;/p&gt;
+&lt;p&gt;完整测试结果与已知边界见 &lt;a href=&quot;https://github.com/asdf17128/bili-webos/blob/v2.4.0/docs/RELEASE-2.4.0.md&quot;&gt;2.4.0 发布验收&lt;/a&gt;。&lt;/p&gt;
+&lt;h2&gt;Premium playback and stability&lt;/h2&gt;
+&lt;p&gt;Adds Premium badges and best-available automatic quality with persistent manual choices. Fixes cinema-width 4K selection, failed quality-switch recovery, logout session cleanup and legacy webOS covers. Integrates PR &lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;4918337451&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/asdf17128/bili-webos/issues/17&quot; data-hovercard-type=&quot;pull_request&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/pull/17/hovercard&quot; href=&quot;https://github.com/asdf17128/bili-webos/pull/17&quot;&gt;#17&lt;/a&gt;&#39;s guarded, source-specific Dolby 120-to-60fps path, improves playback/live recovery and resource cleanup, and preserves signed CDN backup URLs. Includes bilingual READMEs and expanded network/stability diagnostics.&lt;/p&gt;
+&lt;p&gt;Actual quality and audio depend on the account, source and TV. Atmos output and reporter-specific network/device issues remain subject to on-site verification. See the validation report above.&lt;/p&gt;</content>
+    <author>
+      <name>asdf17128</name>
+    </author>
+    <media:thumbnail height="30" width="30" url="https://avatars.githubusercontent.com/u/7056394?s=60&amp;v=4"/>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1195081214/v2.3.0</id>
+    <updated>2026-10-11T08:18:48Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/asdf17128/bili-webos/releases/tag/v2.3.0"/>
+    <title>v2.3.0</title>
+    <content type="html">&lt;h1&gt;BiliTV v2.3.0&lt;/h1&gt;
+&lt;p&gt;这次更新加入 UP 主关注入口，并改善网络中断后的播放恢复。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;关注 UP 主&lt;/strong&gt;：播放控制栏、视频卡片长按菜单可关注或取消关注，成功后同步首页标记；失败会给出提示，不错误切换状态。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;中断后继续播放&lt;/strong&gt;：网络错误或持续卡顿后，保留当前分 P 和进度；最多自动重试两轮，也可按 OK 手动重试，返回退出即取消。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;请求不会无限等待&lt;/strong&gt;：DNS 查询、连接池排队和响应头都有总超时；取消播放或测速时及时释放尚未建立的代理请求。读取请求在收到响应前断开时，换新连接重试一次；关注等写入不会重发。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;C9 起播优化&lt;/strong&gt;：为 DASH 清单明确指定格式，减少不必要的格式探测；保留分阶段起播及 CDN 诊断。社区 C9 测试包反馈的六次起播均为零网络重试，实际耗时仍取决于片源、设备和网络。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;更准确的风控提示&lt;/strong&gt;：引导在官方客户端对照同一账号，避免仅凭错误码误判封号。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;旧电视兼容与安全维护&lt;/strong&gt;：更新开发工具 WebSocket 依赖，为 Node 0.12 兼容路径增加接收上限，保留 Node 8 兼容性。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;适用于从 v2.2.3 或 c9-test / recovery-test 测试包直接升级，保留登录与设置。正式包不再显示测试标记。&lt;/p&gt;
+&lt;p&gt;验证详情和未覆盖的硬件范围见仓库 &lt;a href=&quot;https://github.com/asdf17128/bili-webos/blob/main/docs/TESTCASES.md&quot;&gt;测试记录&lt;/a&gt;。应用恢复改进不能代替修复网络中的 DNS 服务器或路由器故障。&lt;/p&gt;</content>
+    <author>
+      <name>asdf17128</name>
+    </author>
+    <media:thumbnail height="30" width="30" url="https://avatars.githubusercontent.com/u/7056394?s=60&amp;v=4"/>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1195081214/v2.2.3</id>
+    <updated>2026-10-06T11:05:06Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/asdf17128/bili-webos/releases/tag/v2.2.3"/>
+    <title>v2.2.3: Merge pull request #45 from asdf17128/codex/c9-player-diagnostics</title>
+    <content type="html">&lt;h1&gt;v2.2.3 — 播放器布局与起播诊断&lt;/h1&gt;
+&lt;p&gt;根据 &lt;a href=&quot;https://github.com/asdf17128/bili-webos/issues/34#issuecomment-6014078076&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/issues/34/hovercard&quot;&gt;#34 的新反馈&lt;/a&gt;，修复推荐面板挤压控制栏的问题，并补充旧电视起播排查信息。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;推荐列表展开后，进度条不再被压到 0 像素；标题、元信息、进度条、按钮和推荐标签按正常内容高度排列。间距不依赖旧 Chromium 缺失的 flex gap。&lt;/li&gt;
+&lt;li&gt;从推荐列表返回控制按钮时自动将焦点滚回可见区域，大字号换行也能操作。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;设置 → 网络诊断&lt;/strong&gt; 直接显示最近一次起播耗时。播放器初始化、媒体连接、视频信息、续播查询、取流、杜比探测及媒体加载分别计时；并行阶段不能相加。&lt;/li&gt;
+&lt;li&gt;扫码报告增加从打开视频到媒体请求/响应、元数据、媒体就绪及播放事件的时间，保留重试、失败/退出状态和编码。仅在内存保存固定字段，不记录签名媒体地址或认证信息。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;总起播时间仍以 &lt;code&gt;loadeddata&lt;/code&gt; 为准，不是逐帧画面测量。C9 报告者在 v2.2.2 仍测得 16–18 秒，本版用于区分接口、媒体下载及就绪等待；&lt;strong&gt;尚未定位 C9 根因，也不承诺本版缩短这 17 秒&lt;/strong&gt;。&lt;a class=&quot;issue-link js-issue-link&quot; data-error-text=&quot;Failed to load title&quot; data-id=&quot;5519828515&quot; data-permission-text=&quot;Title is private&quot; data-url=&quot;https://github.com/asdf17128/bili-webos/issues/34&quot; data-hovercard-type=&quot;issue&quot; data-hovercard-url=&quot;/asdf17128/bili-webos/issues/34/hovercard&quot; href=&quot;https://github.com/asdf17128/bili-webos/issues/34&quot;&gt;#34&lt;/a&gt; 保持开放，更新后播放同一视频，再返回设置打开诊断即可提供新的阶段数据。&lt;/p&gt;
+&lt;h2&gt;验证&lt;/h2&gt;
+&lt;p&gt;本地遥控 &lt;strong&gt;61/61&lt;/strong&gt;、加载 &lt;strong&gt;28/28&lt;/strong&gt;、片尾 &lt;strong&gt;26/26&lt;/strong&gt;；弹幕、直播与 CDN 回归通过。真实网络模拟 &lt;strong&gt;54 通过 / 0 失败 / 3 跳过&lt;/strong&gt;。C4 全量 &lt;strong&gt;54 通过 / 0 失败 / 2 跳过&lt;/strong&gt;，遥控与控制栏 &lt;strong&gt;31/31&lt;/strong&gt;、片尾 &lt;strong&gt;13/13&lt;/strong&gt;、CDN/诊断二维码 &lt;strong&gt;13/13&lt;/strong&gt;。跳过项为未登录的模拟账号功能、真机单档直播切换及账号列表写操作。&lt;/p&gt;
+&lt;p&gt;验证结果与设备边界见 &lt;a href=&quot;https://github.com/asdf17128/bili-webos/blob/v2.2.3/docs/TESTCASES.md&quot;&gt;TESTCASES.md&lt;/a&gt;。可用真机为 LG C4；旧 CSS 降级测试和真实 Node 0.12.2 服务测试不等于 C9 整机验证。&lt;/p&gt;
+&lt;h2&gt;English&lt;/h2&gt;
+&lt;p&gt;Fixes progress-bar compression when the recommendation shelf expands, removes its reliance on flex gap, and scrolls focused controls back into view. Diagnostics show the most recent startup duration on screen and include stage timings, media milestones, retries and codecs in the QR report. Failed or cancelled startup retains partial evidence.&lt;/p&gt;
+&lt;p&gt;The reported C9 delay remains under investigation. This release adds diagnostic evidence; it does not claim a confirmed startup speed improvement on that device.&lt;/p&gt;</content>
+    <author>
+      <name>asdf17128</name>
+    </author>
+    <media:thumbnail height="30" width="30" url="https://avatars.githubusercontent.com/u/7056394?s=60&amp;v=4"/>
+  </entry>
+</feed>

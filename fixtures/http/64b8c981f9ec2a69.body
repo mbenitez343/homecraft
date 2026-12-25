@@ -1,0 +1,16 @@
+{
+  "id": "com.aurora.gamestream",
+  "version": "1.4.0",
+  "type": "native",
+  "title": "Aurora",
+  "appDescription": "Aurora — GameStream client for LG webOS. Stream from your PC with Sunshine or NVIDIA GameStream at up to 4K 120Hz HDR.",
+  "iconUri": "https://raw.githubusercontent.com/GuiDev1994/aurora-tv/main/deploy/webos/icon.png",
+  "sourceUrl": "https://github.com/GuiDev1994/aurora-tv",
+  "rootRequired": false,
+  "ipkUrl": "com.aurora.gamestream_1.4.0_arm.ipk",
+  "ipkHash": {
+    "sha256": "2a95e7edcaf2879811889585fbe8faa9418320db18002c38881727b1a9664a12"
+  },
+  "ipkSize": 2398350,
+  "installedSize": 5170519
+}

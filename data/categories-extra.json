@@ -1,0 +1,10 @@
+{
+ "com.aurora.gamestream": "game",
+ "com.ecklf.luma": "launcher",
+ "io.github.rorygallagher2024.lg-webos-dashboard": "system",
+ "org.rchalaaa.webos.custom-screensaver": "screensaver",
+ "org.xbmc.kodi": "multimedia",
+ "space.nuvio.webos": "streaming",
+ "youtube.leanback.v4": "streaming",
+ "youtube.leanback.v4.webos22": "streaming"
+}
