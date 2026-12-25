@@ -95,7 +95,7 @@ impl Item {
         match self {
             Item::Header(_) => 62.0,
             Item::Add => 92.0,
-            Item::About => 150.0,
+            Item::About => 184.0,
             _ => 104.0,
         }
     }
@@ -289,6 +289,15 @@ impl App {
         self.items().iter().map(|i| i.height()).sum()
     }
 
+    /// The height to keep on screen for the focused row. The last one takes along
+    /// what follows it ("About"), which the focus never reaches.
+    fn focused_height(&self, items: &[Item]) -> f32 {
+        let from = items.get(self.settings.index..).unwrap_or_default();
+        let last = !from.iter().skip(1).any(|i| i.selectable());
+        let shown = if last { from.len() } else { 1 };
+        from.iter().take(shown).map(|i| i.height()).sum()
+    }
+
     pub(super) fn draw_settings(&mut self, gfx: &mut Gfx, fonts: &mut Fonts) {
         let items = self.items();
         let focused_here = self.focus == Focus::Settings;
@@ -297,7 +306,7 @@ impl App {
             .iter()
             .map(|i| i.height())
             .sum();
-        let h = items.get(self.settings.index).map_or(0.0, |i| i.height());
+        let h = self.focused_height(&items);
         let view_h = H - GRID_TOP - 40.0;
         if focused_here && self.follow {
             let mut to = self.settings.scroll.to;
@@ -423,6 +432,7 @@ impl App {
                         format!("Homecraft {}", self.version),
                         self.strings.get("settings.about_text").to_owned(),
                         self.strings.get("settings.about_free").to_owned(),
+                        self.strings.get("settings.about_thanks").to_owned(),
                     ];
                     for (k, l) in lines.iter().enumerate() {
                         fonts.draw(
@@ -676,5 +686,27 @@ impl App {
             Weight::Regular,
             self.pal.faint,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::Strings;
+
+    #[test]
+    fn the_last_option_brings_the_about_section_along() {
+        let mut app = App::new(Strings::new("en"));
+        app.open_settings();
+        let items = app.items();
+        assert_eq!(app.focused_height(&items), Item::Add.height());
+        for _ in 0..items.len() {
+            app.key(Key::Down);
+        }
+        assert_eq!(items[app.settings.index], Item::AutoUpdate);
+        let rest = [Item::AutoUpdate, Item::Header(""), Item::About];
+        let shown: f32 = rest.iter().map(|i| i.height()).sum();
+        assert_eq!(app.focused_height(&items), shown);
+        assert!(shown < H - GRID_TOP - 40.0, "it all fits at once");
     }
 }

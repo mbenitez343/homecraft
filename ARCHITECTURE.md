@@ -8,7 +8,7 @@
 
 The screens are plain state. Keys, text and the pointer go in, drawing comes out, and whatever has to happen outside (install, open an app, save a setting) comes out as an `Action`. `state` carries those out and gives the UI its new data.
 
-The main thread only handles input and draws. Network, image decoding, installs and opening apps run on worker threads. The exceptions are saving the settings, which is quick, and the first start, which waits for the Homebrew Channel's repo list.
+The main thread only handles input and draws. Network, image decoding, installs and opening apps run on worker threads. The exception is saving the settings, which is quick.
 
 ## Working with the Homebrew Channel
 
@@ -16,7 +16,7 @@ Homecraft installs through `org.webosbrew.hbchannel.service`, the same service t
 
 It also runs two shell commands as root through that service:
 
-- On the first start, one that copies the TV's web storage, where the Homebrew Channel keeps its repos. Homecraft reads the repo list from the copy and deletes it. The original is never opened.
+- On the first start, while the catalogue is already loading, one that copies the TV's web storage, where the Homebrew Channel keeps its repos. Homecraft reads the repo list from the copy and deletes it. The original is never opened.
 - When it updates itself, one that waits for the new version to be in place and opens the app again, because the installer closes it.
 
 Installs and uninstalls go one at a time through a queue (`state/jobs.rs`). Homecraft's own update always goes last. The Homebrew Channel is never updated without asking, and neither of the two can be uninstalled from Homecraft.

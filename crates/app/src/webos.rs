@@ -185,27 +185,34 @@ impl Backend for Hbc {
         });
     }
 
-    /// WebAppMgr's leveldb is readable by its own user only, and this app is
-    /// jailed: the Homebrew Channel's service, as root, copies it into our
-    /// directory and hands the copy over. It is read there and deleted, as it
-    /// holds every web app's localStorage. The original is never opened.
-    fn hbc_settings(&self, scratch: &Path) -> Result<Option<String>, String> {
-        let copy = scratch.join(STORAGE_COPY);
-        let dest = copy
-            .to_str()
-            .filter(|d| self_update::is_plain(d))
-            .ok_or("odd data path")?;
-        // SAFETY: plain getters.
-        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
-        let command = format!(
-            "rm -rf {dest} && mkdir -p {dest} && cp '{WAM_LOCALSTORAGE}'/* {dest}/ && rm -f {dest}/LOCK && chown -R {uid}:{gid} {dest} || {{ rm -rf {dest}; exit 1; }}"
-        );
-        exec_as_root(&command, Duration::from_secs(20))
-            .map_err(|e| format!("copying WebAppMgr's storage: {e}"))?;
-        let read = config::read_hbc_leveldb(&copy);
-        let _ = std::fs::remove_dir_all(&copy);
-        read
+    fn hbc_settings(&self, scratch: &Path, events: Sender<Event>) {
+        let scratch = scratch.to_owned();
+        thread::spawn(move || {
+            let _ = events.send(Event::HbcSettings(hbc_settings(&scratch)));
+        });
     }
+}
+
+/// WebAppMgr's leveldb is readable by its own user only, and this app is
+/// jailed: the Homebrew Channel's service, as root, copies it into our
+/// directory and hands the copy over. It is read there and deleted, as it
+/// holds every web app's localStorage. The original is never opened.
+fn hbc_settings(scratch: &Path) -> Result<Option<String>, String> {
+    let copy = scratch.join(STORAGE_COPY);
+    let dest = copy
+        .to_str()
+        .filter(|d| self_update::is_plain(d))
+        .ok_or("odd data path")?;
+    // SAFETY: plain getters.
+    let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+    let command = format!(
+        "rm -rf {dest} && mkdir -p {dest} && cp '{WAM_LOCALSTORAGE}'/* {dest}/ && rm -f {dest}/LOCK && chown -R {uid}:{gid} {dest} || {{ rm -rf {dest}; exit 1; }}"
+    );
+    exec_as_root(&command, Duration::from_secs(20))
+        .map_err(|e| format!("copying WebAppMgr's storage: {e}"))?;
+    let read = config::read_hbc_leveldb(&copy);
+    let _ = std::fs::remove_dir_all(&copy);
+    read
 }
 
 /// Holds the logins of every web app for a moment: never left behind.

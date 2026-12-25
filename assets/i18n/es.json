@@ -82,6 +82,7 @@
  "settings.language_auto": "Automático",
  "settings.about": "Acerca de",
  "settings.about_text": "Convive con Homebrew Channel y usa su servicio para instalar.",
+ "settings.about_thanks": "Gracias a Luma, webosbrew, mariotaku y awesome-webos.",
  "settings.about_free": "Todo lo que hay en el catálogo es gratis. Las apps son de sus autores.",
  "origin.builtin": "Incluido",
  "origin.user": "Añadido por ti",

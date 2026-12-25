@@ -129,6 +129,10 @@ pub struct Config {
     /// The version that ran last, to say "updated" after a self-update.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_run_version: Option<String>,
+    /// The Homebrew Channel's repositories are still to be taken over: how many
+    /// starts may try. None once done, or given up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hbc_import: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -192,6 +196,7 @@ impl Default for Config {
             settings: Settings::default(),
             installed_from: BTreeMap::new(),
             last_run_version: None,
+            hbc_import: None,
             files: Vec::new(),
             files_off: BTreeSet::new(),
         }
@@ -199,6 +204,15 @@ impl Default for Config {
 }
 
 impl Config {
+    /// A first start: everything by default, and the Homebrew Channel's
+    /// repositories to take over.
+    pub fn fresh() -> Self {
+        Config {
+            hbc_import: Some(3),
+            ..Config::default()
+        }
+    }
+
     /// Every source, in priority order: the user's and `repos.d/`'s first, then
     /// the built-ins.
     pub fn listed(&self) -> Vec<Listed> {
@@ -476,6 +490,10 @@ fn read(path: &Path, warnings: &mut Vec<String>) -> Result<Config, String> {
         .get("lastRunVersion")
         .and_then(Value::as_str)
         .map(str::to_owned);
+    config.hbc_import = o
+        .get("hbcImport")
+        .and_then(Value::as_u64)
+        .and_then(|n| u8::try_from(n).ok());
     config.files_off = array("filesOff")
         .filter_map(|u| Some(u.as_str()?.to_owned()))
         .collect();

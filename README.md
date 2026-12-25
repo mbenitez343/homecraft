@@ -47,6 +47,8 @@ That's it. From then on it finds its own updates.
 
 You can also download the `.ipk` from [Releases](https://github.com/mbenitez343/homecraft/releases) and install it with webOS Dev Manager.
 
+Since 0.3.11 GitHub builds that `.ipk` from the code here. If you want to check it, run `gh attestation verify <file> --repo mbenitez343/homecraft`.
+
 ## For app authors
 
 Homecraft reads the same repo format as the Homebrew Channel, so if your repo works there it works here.

@@ -25,6 +25,8 @@ pub enum Event {
     /// An app did not open, and why.
     #[cfg_attr(not(feature = "webos"), allow(dead_code))]
     NotLaunched(String),
+    /// The Homebrew Channel's settings, as `Backend::hbc_settings` found them.
+    HbcSettings(Result<Option<String>, String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,9 +42,10 @@ pub trait Backend {
     fn uninstall(&self, id: &str, events: Sender<Event>);
     /// Open an app. Reports only a failure.
     fn launch(&self, id: &str, events: Sender<Event>);
-    /// The Homebrew Channel's `repositoriesConfig` JSON, read once on a first
-    /// start. `scratch` is Homecraft's own data directory.
-    fn hbc_settings(&self, scratch: &Path) -> Result<Option<String>, String>;
+    /// Read the Homebrew Channel's `repositoriesConfig` JSON, on a first start.
+    /// The answer comes as an event: its service may take a while to wake up.
+    /// `scratch` is Homecraft's own data directory.
+    fn hbc_settings(&self, scratch: &Path, events: Sender<Event>);
 }
 
 #[cfg_attr(feature = "webos", allow(dead_code))]
@@ -133,7 +136,7 @@ impl Backend for Simulated {
     }
 
     /// A Homebrew Channel with three repositories added by hand.
-    fn hbc_settings(&self, _scratch: &Path) -> Result<Option<String>, String> {
+    fn hbc_settings(&self, _scratch: &Path, events: Sender<Event>) {
         let repos = [
             "https://raw.githubusercontent.com/NuvioMedia/NuvioTVWebOS/main/webosbrew/apps.json",
             "https://raw.githubusercontent.com/NicholasBly/youtube-webos/main/repo.json",
@@ -143,6 +146,7 @@ impl Backend for Simulated {
             .iter()
             .map(|u| serde_json::json!({"url": u}))
             .collect();
-        Ok(Some(serde_json::json!({"repositories": repos}).to_string()))
+        let json = serde_json::json!({"repositories": repos}).to_string();
+        let _ = events.send(Event::HbcSettings(Ok(Some(json))));
     }
 }

@@ -249,7 +249,7 @@ dependencies = [
 
 [[package]]
 name = "homecraft"
-version = "0.3.10"
+version = "0.3.11"
 dependencies = [
  "gl",
  "homecraft-core",
@@ -264,7 +264,7 @@ dependencies = [
 
 [[package]]
 name = "homecraft-core"
-version = "0.3.10"
+version = "0.3.11"
 dependencies = [
  "rusty-leveldb",
  "serde",
@@ -274,7 +274,7 @@ dependencies = [
 
 [[package]]
 name = "homecraft-ui"
-version = "0.3.10"
+version = "0.3.11"
 dependencies = [
  "fontdue",
  "gl",

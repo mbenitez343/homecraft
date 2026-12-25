@@ -76,11 +76,9 @@ pub struct Setup {
     pub store: ConfigStore,
     pub config: Config,
     pub persist: bool,
-    pub repos_d: PathBuf,
+    /// Homecraft's own directory: `repos.d/` and room for temporary files.
+    pub data: PathBuf,
     pub repos_tx: Sender<Loaded>,
-    /// On a first start: how many of the Homebrew Channel's repositories were
-    /// taken over, or why none could be read.
-    pub imported: Option<Result<usize, String>>,
 }
 
 impl State {
@@ -100,7 +98,7 @@ impl State {
             config: s.config,
             persist: s.persist,
             system_lang: s.lang,
-            repos_d: s.repos_d,
+            repos_d: s.data.join("repos.d"),
             http: s.http,
             repos: Vec::new(),
             status: Vec::new(),
@@ -118,14 +116,40 @@ impl State {
             page: Page::Off,
         };
         st.apply_settings();
-        match s.imported {
-            Some(Ok(0)) | None => {}
-            Some(Ok(n)) => st.toast("import.done", &[("n", &n.to_string())]),
-            Some(Err(_)) => st.toast("import.failed", &[]),
+        if st.config.hbc_import.is_some() {
+            st.backend.hbc_settings(&s.data, st.events_tx.clone());
         }
         st.note_version();
         st.reload();
         st
+    }
+
+    /// The Homebrew Channel's repositories arrived, or could not be read: then
+    /// the next starts try again. The catalogue was already on screen, with the
+    /// built-in sources.
+    fn import_hbc(&mut self, found: Result<Option<String>, String>) {
+        let Some(tries) = self.config.hbc_import else {
+            return;
+        };
+        match found {
+            Ok(json) => {
+                self.config.hbc_import = None;
+                let n = json.as_deref().map_or(0, |j| self.config.import_hbc(j));
+                self.save();
+                if n > 0 && self.persist {
+                    self.toast("import.done", &[("n", &n.to_string())]);
+                }
+                if json.is_some() {
+                    self.reload();
+                }
+            }
+            Err(e) => {
+                eprintln!("[config] Homebrew Channel repositories not imported: {e}");
+                self.config.hbc_import = tries.checked_sub(1).filter(|n| *n > 0);
+                self.save();
+                self.toast("import.failed", &[]);
+            }
+        }
     }
 
     /// After a self-update the app comes back on its own: say what changed.
@@ -244,7 +268,7 @@ impl State {
         self.app.status = self.status_line(&l);
         // A cache-only pass says nothing about the network: sources stay "loading".
         let preliminary = l.preliminary;
-        let complete = !preliminary && l.failed() == 0;
+        let complete = !preliminary && l.failed() == 0 && self.config.hbc_import.is_none();
         self.status = if preliminary { Vec::new() } else { l.status };
         self.repos = l.repos;
         self.rebuild();
@@ -278,7 +302,7 @@ impl State {
     /// (but never the Homebrew Channel itself).
     /// Each version is tried once per run, so a failing one does not loop.
     fn auto_update(&mut self) {
-        if !self.config.settings.auto_update {
+        if !self.config.settings.auto_update || self.config.hbc_import.is_some() {
             return;
         }
         let ids: Vec<String> = self
@@ -551,8 +575,8 @@ mod tests {
             self.0.lock().unwrap().push(format!("uninstall {id}"));
         }
         fn launch(&self, _: &str, _: Sender<Event>) {}
-        fn hbc_settings(&self, _: &Path) -> Result<Option<String>, String> {
-            Ok(None)
+        fn hbc_settings(&self, _: &Path, _: Sender<Event>) {
+            self.0.lock().unwrap().push("import".into());
         }
     }
 
@@ -582,9 +606,8 @@ mod tests {
             store: ConfigStore::new(dir.join("config")),
             config,
             persist: false,
-            repos_d: dir.join("repos.d"),
+            data: dir,
             repos_tx,
-            imported: None,
         });
         (st, calls)
     }
@@ -729,6 +752,46 @@ mod tests {
         st.act(Action::Install("b".into()));
         finish(&mut st, own, Step::Install);
         assert_eq!(calls.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn the_first_start_shows_the_catalogue_before_the_import() {
+        let (mut st, calls) = state(Config::fresh());
+        assert_eq!(*calls.lock().unwrap(), ["import"]);
+        // Loading already, without waiting for the Homebrew Channel.
+        assert_eq!(st.generation, 1);
+        offer(&mut st, "a", "1.0");
+        assert!(st.app.entry("a").is_some());
+
+        let json = r#"{"repositories":[{"url":"https://mine/repo.json"}]}"#;
+        let found = Event::HbcSettings(Ok(Some(json.into())));
+        st.events_tx.send(found).unwrap();
+        st.pump();
+        assert_eq!(st.config.repositories[0].url, "https://mine/repo.json");
+        assert_eq!((st.config.hbc_import, st.generation), (None, 2));
+    }
+
+    #[test]
+    fn a_failed_import_is_tried_again_and_then_given_up() {
+        let (mut st, _) = state(Config::fresh());
+        for left in [Some(2), Some(1), None] {
+            let failed = Event::HbcSettings(Err("no answer".into()));
+            st.events_tx.send(failed).unwrap();
+            st.pump();
+            assert_eq!(st.config.hbc_import, left);
+        }
+        let (_, calls) = state(st.config.clone());
+        assert!(calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_source_is_not_recorded_before_the_import() {
+        let (mut st, _) = state_with(Config::fresh(), &[("a", "1.0")]);
+        offer(&mut st, "a", "1.0");
+        assert!(
+            st.config.installed_from.is_empty(),
+            "its real one may be missing"
+        );
     }
 
     #[test]

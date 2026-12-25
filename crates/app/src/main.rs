@@ -31,7 +31,7 @@ use sdl2::mouse::MouseButton;
 use sdl2::video::{GLProfile, Window};
 use state::{Setup, State};
 use std::sync::mpsc::channel;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 fn main() {
     let args = match cli::parse() {
@@ -83,6 +83,7 @@ fn run(args: Args) -> Result<(), String> {
 
     let mut pump = sdl.event_pump()?;
     let mut keyboard = Keyboard::new(&video);
+    let mut presses = Presses::default();
     let mut last = Instant::now();
     let mut dirty = true;
     loop {
@@ -97,7 +98,7 @@ fn run(args: Args) -> Result<(), String> {
             if is_exit(&ev) {
                 return Ok(());
             }
-            match input(&mut st.app, ev, window.size()) {
+            match input(&mut st.app, &mut presses, ev, window.size()) {
                 // Back pressed twice at the top level: leave, as the Exit key does.
                 Some(Action::Exit) => return Ok(()),
                 Some(a) => st.act(a),
@@ -193,7 +194,7 @@ fn is_exit(ev: &Event) -> bool {
 
 /// Hand an event to the UI. `window` is the window's size in points, which
 /// pointer positions come in.
-fn input(app: &mut App, ev: Event, window: (u32, u32)) -> Option<Action> {
+fn input(app: &mut App, presses: &mut Presses, ev: Event, window: (u32, u32)) -> Option<Action> {
     // The 16:9 picture, centred in the window.
     let (ww, wh) = (window.0 as f32, window.1 as f32);
     let shown = ww.min(wh * W / H);
@@ -208,6 +209,9 @@ fn input(app: &mut App, ev: Event, window: (u32, u32)) -> Option<Action> {
             // Held down, the arrows repeat. OK and Back must not: they would
             // open an app and press its first button, or leave altogether.
             let key = key_of(k).filter(|k| !repeat || !matches!(k, Key::Ok | Key::Back));
+            if key == Some(Key::Ok) && !presses.ok(Instant::now()) {
+                return None;
+            }
             return key.and_then(|k| app.key(k));
         }
         Event::TextInput { text, .. } => app.text_input(&text),
@@ -222,19 +226,75 @@ fn input(app: &mut App, ev: Event, window: (u32, u32)) -> Option<Action> {
             let (x, y) = logical(x, y);
             app.pointer_move(x, y);
         }
+        Event::MouseButtonDown {
+            mouse_btn: MouseButton::Left,
+            ..
+        } => presses.down(Instant::now()),
         Event::MouseButtonUp {
             mouse_btn: MouseButton::Left,
             x,
             y,
             ..
-        } => {
+        } if presses.up(Instant::now()) => {
             let (x, y) = logical(x, y);
             return app.pointer_click(x, y);
         }
-        Event::MouseWheel { precise_y, .. } => app.wheel(precise_y),
+        // Whole notches in `y`, or the finer movement some devices report.
+        Event::MouseWheel { y, precise_y, .. } => {
+            let fine = precise_y.is_finite() && precise_y != 0.0;
+            app.wheel(if fine { precise_y } else { y as f32 });
+        }
         _ => {}
     }
     None
+}
+
+/// Pressing the Magic Remote's wheel can send a click and an OK for the same
+/// press, in either order. Only the first one counts: the second would land on
+/// whatever the first opened, such as an app's Install button.
+#[derive(Default)]
+struct Presses {
+    /// The pointer's button is down since then.
+    pointer: Option<Instant>,
+    clicked: Option<Instant>,
+    ok: Option<Instant>,
+    /// The click in progress is the echo of an OK.
+    echo: bool,
+}
+
+impl Presses {
+    const TOGETHER: Duration = Duration::from_millis(250);
+    /// A button held for longer was let go without us hearing of it.
+    const LOST: Duration = Duration::from_secs(2);
+
+    fn near(then: Option<Instant>, now: Instant, within: Duration) -> bool {
+        then.is_some_and(|t| now.saturating_duration_since(t) < within)
+    }
+
+    /// OK was pressed. Returns whether it counts.
+    fn ok(&mut self, now: Instant) -> bool {
+        let echo = Self::near(self.pointer, now, Self::LOST)
+            || Self::near(self.clicked, now, Self::TOGETHER);
+        if !echo {
+            self.ok = Some(now);
+        }
+        !echo
+    }
+
+    fn down(&mut self, now: Instant) {
+        self.pointer = Some(now);
+        self.echo = Self::near(self.ok, now, Self::TOGETHER);
+    }
+
+    /// The button is up, which is what makes a click. Returns whether it counts.
+    fn up(&mut self, now: Instant) -> bool {
+        self.pointer = None;
+        if std::mem::take(&mut self.echo) {
+            return false;
+        }
+        self.clicked = Some(now);
+        true
+    }
 }
 
 /// Text input. On the desktop it stays on, so typing anywhere starts a search.
@@ -300,27 +360,17 @@ fn setup(args: &Args, repos_tx: std::sync::mpsc::Sender<repos::Loaded>) -> Resul
     for w in &loaded.warnings {
         eprintln!("[config] {w}");
     }
-    let backend = backend();
-    // A first start takes over the Homebrew Channel's repositories.
     // Screenshots start from the same fresh config every time.
-    let mut imported = None;
     if headless || loaded.from == LoadedFrom::Fresh {
-        loaded.config = Config::default();
-        let found = backend.hbc_settings(&args.data);
-        if let Err(e) = &found {
-            eprintln!("[config] Homebrew Channel repositories not imported: {e}");
-        }
-        let n = found.map(|json| json.map_or(0, |j| loaded.config.import_hbc(&j)));
-        if !headless {
-            imported = Some(n);
-            store
-                .save(&loaded.config)
-                .map_err(|e| format!("saving config: {e}"))?;
-        }
+        loaded.config = Config::fresh();
+    }
+    if !headless && loaded.from == LoadedFrom::Fresh {
+        store
+            .save(&loaded.config)
+            .map_err(|e| format!("saving config: {e}"))?;
     }
     Ok(Setup {
-        backend,
-        imported,
+        backend: backend(),
         badge: match (TV, self_update::feed()) {
             (false, _) => Some("preview"),
             // Built by hand: it will not find its own updates.
@@ -332,7 +382,7 @@ fn setup(args: &Args, repos_tx: std::sync::mpsc::Sender<repos::Loaded>) -> Resul
         store,
         config: loaded.config,
         persist: !headless,
-        repos_d: args.data.join("repos.d"),
+        data: args.data.clone(),
         repos_tx,
     })
 }
@@ -415,6 +465,8 @@ mod tests {
     fn holding_back_does_not_leave_the_app() {
         let mut app = App::new(Strings::new("en"));
         let size = (1920, 1080);
+        let mut presses = Presses::default();
+        let mut input = |app: &mut App, ev, size| super::input(app, &mut presses, ev, size);
         input(&mut app, press(Keycode::Left, false), size);
         assert_eq!(input(&mut app, press(Keycode::Escape, false), size), None);
         assert_eq!(input(&mut app, press(Keycode::Escape, true), size), None);
@@ -429,5 +481,29 @@ mod tests {
         assert_eq!(letterbox((1920, 1080)), (1920, 1080));
         assert_eq!(letterbox((1920, 1200)), (1920, 1080));
         assert_eq!(letterbox((2000, 900)), (1600, 900));
+    }
+
+    #[test]
+    fn a_wheel_press_that_sends_a_click_and_an_ok_counts_once() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        // The OK during the click, or right after it.
+        let mut p = Presses::default();
+        p.down(at(0));
+        assert!(!p.ok(at(20)));
+        assert!(p.up(at(120)));
+        assert!(!p.ok(at(140)));
+        // The OK first.
+        let mut p = Presses::default();
+        assert!(p.ok(at(0)));
+        p.down(at(15));
+        assert!(!p.up(at(130)));
+        // Two presses in a row are two presses, whichever way they come.
+        p.down(at(600));
+        assert!(p.up(at(700)));
+        assert!(p.ok(at(1200)));
+        // A lost release does not leave OK dead.
+        p.down(at(2000));
+        assert!(p.ok(at(4500)));
     }
 }

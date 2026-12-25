@@ -236,6 +236,8 @@ pub struct App {
     follow: bool,
     /// A key or the pointer was used since the app opened.
     touched: bool,
+    /// Part of a wheel notch, in the lists that move by whole ones.
+    wheel_rest: f32,
     /// Release notes by (id, version), plain text; absent until the feed answers.
     release_notes: HashMap<(String, String), String>,
 }
@@ -301,6 +303,7 @@ impl App {
             errors: HashMap::new(),
             follow: true,
             touched: false,
+            wheel_rest: 0.0,
             version: String::new(),
             own_id: String::new(),
         }
@@ -845,12 +848,26 @@ impl App {
         }
     }
 
+    /// The wheel turned by `dy` notches, up being positive. Some devices send
+    /// many small fractions instead of whole ones.
     pub fn wheel(&mut self, dy: f32) {
+        if dy == 0.0 {
+            return;
+        }
         self.wake();
         self.follow = false;
         if matches!(self.focus, Focus::Updates | Focus::Detail) {
-            // Lists the focus scrolls: a turn is a step.
-            self.key(if dy > 0.0 { Key::Up } else { Key::Down });
+            // Lists the focus scrolls: one step per whole notch.
+            if dy.signum() != self.wheel_rest.signum() {
+                self.wheel_rest = 0.0;
+            }
+            self.wheel_rest += dy;
+            let steps = self.wheel_rest.trunc();
+            self.wheel_rest -= steps;
+            let key = if steps > 0.0 { Key::Up } else { Key::Down };
+            for _ in 0..(steps.abs() as usize).min(10) {
+                self.key(key);
+            }
         } else if self.focus == Focus::Add {
         } else if self.settings.open {
             self.settings_wheel(dy);

@@ -153,6 +153,7 @@ impl State {
                     Step::Uninstall => self.show_op(&id, fraction, "op.uninstalling"),
                 },
                 Event::Finished { id, step, result } => self.finished(&id, step, result),
+                Event::HbcSettings(found) => self.import_hbc(found),
                 Event::NotLaunched(e) => self.toast("op.failed", &[("e", &e)]),
             }
         }

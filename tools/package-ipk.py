@@ -42,6 +42,7 @@ DESCRIPTION = "Homebrew catalogue"
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
 BINARY = TARGET / "armv7-unknown-linux-gnueabi/release/homecraft"
 SDL = ROOT / ".build/sdl-webos"
+BACKGROUND = "#0c0e12"
 ACCENT, DARK = (0x8F, 0xD6, 0xA8), (0x12, 0x15, 0x1B)
 
 
@@ -90,6 +91,25 @@ def icon(size: int) -> bytes:
     d.rounded_rectangle([b, b, s - b, s - b], radius=s * 0.07, fill=ACCENT)
     out = io.BytesIO()
     im.resize((size, size), Image.LANCZOS).save(out, "PNG")
+    return out.getvalue()
+
+
+def splash() -> bytes:
+    """What webOS shows while the app starts, instead of a grey screen: the logo
+    and the name on the app's own background."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    im = Image.new("RGB", (1920, 1080), BACKGROUND)
+    size, gap = 176, 44
+    font = ImageFont.truetype(str(ROOT / "assets/fonts/Inter-SemiBold.ttf"), 64)
+    left, top, right, bottom = font.getbbox("Homecraft")
+    y = (1080 - size - gap - (bottom - top)) // 2
+    logo = Image.open(io.BytesIO(icon(size)))
+    im.paste(logo, ((1920 - size) // 2, y), logo)
+    at = ((1920 - (right - left)) // 2 - left, y + size + gap - top)
+    ImageDraw.Draw(im).text(at, "Homecraft", font=font, fill="#f2f4f5")
+    out = io.BytesIO()
+    im.save(out, "PNG", optimize=True)
     return out.getvalue()
 
 
@@ -214,8 +234,9 @@ def main() -> None:
         "resolution": "1920x1080",
         # What Luma asks for to reach Luna and the Homebrew Channel's service.
         "requiredACG": ["application.launcher", "application.query", "lunabus.query"],
-        "iconColor": "#0c0e12",
-        "bgColor": "#0c0e12",
+        "splashBackground": "splash.png",
+        "iconColor": BACKGROUND,
+        "bgColor": BACKGROUND,
     }
     app = f"usr/palm/applications/{APP_ID}"
     files = {
@@ -223,6 +244,7 @@ def main() -> None:
         f"{app}/appinfo.json": (json.dumps(appinfo, indent=2, ensure_ascii=False).encode(), 0o644),
         f"{app}/icon.png": (icon(80), 0o644),
         f"{app}/icon-large.png": (icon(130), 0o644),
+        f"{app}/splash.png": (splash(), 0o644),
         f"{app}/lib/libSDL2-2.0.so.0": (sdl, 0o644),
         f"{app}/licenses/sdl2.txt": ((SDL / "share/licenses/SDL2/LICENSE.txt").read_bytes(), 0o644),
         **{

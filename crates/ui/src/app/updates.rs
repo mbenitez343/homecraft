@@ -533,4 +533,22 @@ mod tests {
         app.key(Key::Back);
         assert_eq!(app.focus, Focus::Header);
     }
+
+    #[test]
+    fn the_wheel_moves_one_row_per_notch() {
+        let mut app = app_with_updates();
+        app.focus = Focus::Updates;
+        for _ in 0..3 {
+            app.wheel(-0.25);
+        }
+        assert_eq!(app.updates.index, 0, "not a whole notch yet");
+        app.wheel(-0.25);
+        assert_eq!(app.updates.index, 1);
+        app.wheel(0.0);
+        assert_eq!(app.updates.index, 1);
+        app.wheel(-2.0);
+        assert_eq!(app.updates.index, 3);
+        app.wheel(1.0);
+        assert_eq!(app.updates.index, 2);
+    }
 }

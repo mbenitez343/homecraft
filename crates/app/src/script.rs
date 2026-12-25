@@ -106,6 +106,8 @@ impl Shot<'_> {
 
     /// Screenshots show the network answer, not the cache-only one before it.
     fn wait_repos(&mut self) -> Result<(), String> {
+        // The Homebrew Channel's repositories first: they start another load.
+        self.st.pump();
         loop {
             let l = self
                 .repos

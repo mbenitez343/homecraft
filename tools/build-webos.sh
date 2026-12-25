@@ -28,8 +28,8 @@ PC
 T=ARMV7_UNKNOWN_LINUX_GNUEABI
 export CARGO_TARGET_${T}_LINKER="$CC"
 # webOS needs the soft-float calling convention but has VFP: match the NDK's
-# Cortex-A9 baseline, no NEON. Libraries ship in the app's lib/ directory.
-export CARGO_TARGET_${T}_RUSTFLAGS="-C target-cpu=cortex-a9 -C target-feature=-neon,-soft-float -C link-arg=--sysroot=$SYSROOT -C link-arg=-Wl,-rpath,\$ORIGIN/lib --remap-path-prefix=$HOME=~ --remap-path-prefix=$ROOT=homecraft"
+# Cortex-A9 baseline, no NEON, with its denser Thumb-2 instructions. Libraries ship in the app's lib/ directory.
+export CARGO_TARGET_${T}_RUSTFLAGS="-C target-cpu=cortex-a9 -C target-feature=+thumb-mode,-neon,-soft-float -C link-arg=--sysroot=$SYSROOT -C link-arg=-Wl,-rpath,\$ORIGIN/lib --remap-path-prefix=$HOME=~ --remap-path-prefix=$ROOT=homecraft"
 export CC_armv7_unknown_linux_gnueabi="$CC"
 export AR_armv7_unknown_linux_gnueabi="$NDK/bin/arm-webos-linux-gnueabi-ar"
 export CFLAGS_armv7_unknown_linux_gnueabi="--sysroot=$SYSROOT"
