@@ -12,6 +12,8 @@ usr/palm/applications/<id>/ with SDL-webOS in lib/, and a packageinfo.json.
                                              and <id>.manifest.json, to attach to
                                              the GitHub release v<version>, and
                                              the repo.json that points at them
+  tools/package-ipk.py --repo-json MANIFEST  only print the repo.json for an app
+                                             manifest that is already published
 
 The app looks for its own updates where HOMECRAFT_FEED said when it was built: a
 repo.json or a GitHub project. --release only takes a binary built with
@@ -32,8 +34,6 @@ import shutil
 import subprocess
 import tarfile
 from pathlib import Path
-
-from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
 APP_ID = "io.github.mbenitez343.homecraft"
@@ -77,6 +77,8 @@ def read_binary() -> bytes:
 
 def icon(size: int) -> bytes:
     """The sidebar logo: a green rounded square, a dark one inside, a green dot."""
+    from PIL import Image, ImageDraw  # only the icon needs Pillow
+
     k = 4  # draw large, then scale down for smooth edges
     s = size * k
     im = Image.new("RGBA", (s, s), (0, 0, 0, 0))
@@ -187,7 +189,11 @@ def main() -> None:
     args = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     args.add_argument("--repo", metavar="URL", help="also write dist/repo/ for serving at URL")
     args.add_argument("--release", action="store_true", help="also write dist/release/ for GitHub")
+    args.add_argument("--repo-json", metavar="MANIFEST", help="print the repo.json for MANIFEST")
     args = args.parse_args()
+    if args.repo_json:
+        print(repo_json(json.loads(Path(args.repo_json).read_text())), end="")
+        return
     v = version()
     exe = read_binary()
     if args.release and PROJECT.encode() not in exe:

@@ -1,0 +1,37 @@
+# When a release is published, repo.json starts to offer it. That file is what
+# the Homebrew Channel reads, so until then nobody is sent to files that are not
+# there yet.
+name: Publish
+on:
+  release:
+    types: [released]
+permissions:
+  contents: write
+concurrency: publish
+
+jobs:
+  repo-json:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+      - name: Point repo.json at the new release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          latest=$(gh release view --json tagName --jq .tagName)
+          [ "$latest" = "$TAG" ] || { echo "$latest is newer: nothing to do"; exit 0; }
+          gh release download "$TAG" --dir "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          [ "v$(jq -r .version ./*.manifest.json)" = "$TAG" ]
+          echo "$(jq -r .ipkHash.sha256 ./*.manifest.json)  $(ls ./*.ipk)" | sha256sum --check
+          cd "$GITHUB_WORKSPACE"
+          python3 tools/package-ipk.py --repo-json "$RUNNER_TEMP"/release/*.manifest.json > "$RUNNER_TEMP/repo.json"
+          cp "$RUNNER_TEMP/repo.json" repo.json
+          git diff --quiet repo.json && { echo "already there"; exit 0; }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Homecraft ${TAG#v}" repo.json
+          git push

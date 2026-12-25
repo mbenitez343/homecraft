@@ -1,0 +1,62 @@
+# A tag vX.Y.Z builds that version and leaves it in a draft release, which only
+# the maintainer sees. Publishing the draft by hand runs publish.yml.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: The tag is the version in Cargo.toml, and is on main
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "Cargo.toml says $version"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+
+  test:
+    needs: tag
+    uses: ./.github/workflows/test.yml
+
+  ipk:
+    needs: tag
+    uses: ./.github/workflows/ipk.yml
+    with:
+      feed: https://github.com/mbenitez343/homecraft
+
+  # The only job that can write. It runs nothing from the build but its files.
+  draft:
+    needs: [test, ipk]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: ipk
+          path: release
+      - name: The package matches its manifest
+        working-directory: release
+        run: |
+          want=$(jq -r .ipkHash.sha256 ./*.manifest.json)
+          echo "$want  $(ls ./*.ipk)" | sha256sum --check
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: release/*.ipk
+      - name: Draft the release
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" ./*.ipk ./*.manifest.json icon.png \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "Homecraft ${GITHUB_REF_NAME#v}" --notes "Notes to be written."
