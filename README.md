@@ -10,6 +10,16 @@ When there are updates they show up at the top, with their notes, and you can up
 
 You can add repos from the app, or scan a QR code and paste the link from your phone, which is a lot easier than typing with the remote. A GitHub project link also works as a repo. The first time you open it, it brings in the repos you already have in the Homebrew Channel.
 
+It comes with these sources, and you can turn off any of them in Settings:
+
+| Source | What it has | |
+|---|---|---|
+| [webosbrew](https://repo.webosbrew.org) | The official Homebrew Channel repo | On |
+| [awesome-webos](https://github.com/tolgakurtuluss/awesome-webos) | A community catalogue with many more apps | On |
+| [Luma](https://github.com/ecklf/lg-luma) | The Luma launcher | On |
+| [Glasshouse](https://github.com/rorygallagher2024/glasshouse) | The Glasshouse dashboard and launchers | On |
+| [webosbrew non-free](https://repo.webosbrew.org) | The apps webosbrew keeps apart because their code isn't public | Off |
+
 There are four styles to pick from in Settings (Classic, Liquid Glass, Material and Mono), and each one has an OLED mode.
 
 It doesn't replace the Homebrew Channel, it runs on top of it. You need a rooted TV with the Homebrew Channel installed.
@@ -17,7 +27,7 @@ It doesn't replace the Homebrew Channel, it runs on top of it. You need a rooted
 ## Before you install it
 
 - **Use it at your own risk.** I've only tested it on my own TV, a 75QNED86T6A with webOS 10.
-- **The apps aren't mine and I don't review them.** They come from the sources listed in Settings, and some of them get root on your TV. Only add sources you trust.
+- **The apps aren't mine and I don't review them.** They come from the sources above and the ones you add, and some of them get root on your TV. Only add sources you trust.
 - **What it does as root:** it installs and uninstalls through the Homebrew Channel. The first time you open it, it also makes a copy of the TV's web storage to find the repos you already have, and deletes it right after.
 - **What it connects to:** the sources that are on, and the sites their icons and screenshots are on. It doesn't collect anything about you.
 
@@ -80,7 +90,11 @@ Open an [issue](https://github.com/mbenitez343/homecraft/issues). I mostly work 
 
 ## Thanks
 
-To [Luma](https://github.com/ecklf/lg-luma), which showed me how fast a native app can be on these TVs. The Luna calls and the phone page started from its code. And to [webosbrew](https://github.com/webosbrew) for the Homebrew Channel, the NDK and SDL-webOS.
+- [Luma](https://github.com/ecklf/lg-luma), which showed me how fast a native app can be on these TVs. The Luna calls and the phone page started from its code.
+- [webosbrew](https://github.com/webosbrew), for the Homebrew Channel. Without it none of this would be possible.
+- [mariotaku](https://github.com/mariotaku), for the webOS toolchain and SDL-webOS, which Homecraft is built with, and for Dev Manager.
+- [awesome-webos](https://github.com/tolgakurtuluss/awesome-webos), for keeping a catalogue with so many of the apps you see in Homecraft.
+- Everyone who makes apps for these TVs, and the people on r/webos who told me what they were missing.
 
 ## License
 
