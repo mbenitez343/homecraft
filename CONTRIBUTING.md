@@ -15,6 +15,8 @@ cargo test
 
 If you change something on screen, look at it with `--screenshot` (see `--help`) and add the picture to the pull request. Try it with a couple of styles, and with OLED mode.
 
+GitHub builds an `.ipk` for every pull request, in the checks, so you can try your change on a TV without the webOS kit. It shows "Test build", and it installs over the normal Homecraft.
+
 I apply the changes by hand, so your pull request may show up as closed instead of merged. Your name stays on the commit.
 
 ## Translations

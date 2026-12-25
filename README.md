@@ -59,7 +59,7 @@ The arrows, Enter and Escape work as the remote, and typing searches. Installs a
 
 ## Build it for the TV
 
-I build it on macOS. The scripts should work on Linux too, but I haven't tried them there. The first one downloads the webOS NDK and SDL-webOS into `.build/` and checks their hashes.
+It works on macOS and Linux. The first script downloads the webOS NDK and SDL-webOS into `.build/` and checks their hashes.
 
 ```sh
 rustup target add armv7-unknown-linux-gnueabi
