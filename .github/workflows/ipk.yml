@@ -22,7 +22,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --target armv7-unknown-linux-gnueabi && rustup default stable
-      - run: sudo apt-get update && sudo apt-get install -y python3-pil
+      - run: sh .github/apt-install.sh python3-pil
       # A release downloads and checks the kit itself: nothing cached goes in it.
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         if: inputs.feed == ''
