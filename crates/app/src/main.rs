@@ -98,6 +98,9 @@ fn run(args: Args) -> Result<(), String> {
             if is_exit(&ev) {
                 return Ok(());
             }
+            if !keyboard.allows(&ev, &st.app) {
+                continue;
+            }
             match input(&mut st.app, &mut presses, ev, window.size()) {
                 // Back pressed twice at the top level: leave, as the Exit key does.
                 Some(Action::Exit) => return Ok(()),
@@ -302,7 +305,7 @@ impl Presses {
 /// the text field that has the cursor.
 struct Keyboard {
     input: sdl2::keyboard::TextInputUtil,
-    open: bool,
+    typing: Typing,
 }
 
 impl Keyboard {
@@ -313,7 +316,20 @@ impl Keyboard {
         } else {
             input.start();
         }
-        Keyboard { input, open: false }
+        let typing = Typing::default();
+        Keyboard { input, typing }
+    }
+
+    /// An event is on its way to the app. Returns whether it should get there.
+    fn allows(&mut self, ev: &Event, app: &App) -> bool {
+        match ev {
+            Event::TextInput { text, .. } if TV => {
+                self.typing.last = Some(Instant::now());
+                // The remote's number keys are text too, and no search.
+                app.typing() || text.chars().all(char::is_alphabetic)
+            }
+            _ => true,
+        }
     }
 
     /// Returns true if the UI changed.
@@ -321,22 +337,78 @@ impl Keyboard {
         if !TV {
             return false;
         }
-        // SDL-webOS turns text input off when its keyboard is dismissed,
-        // without always sending a key for it.
-        let dismissed = self.open && !self.input.is_active();
-        if dismissed {
-            app.keyboard_closed();
+        let was = app.typing();
+        match self
+            .typing
+            .step(Instant::now(), self.input.is_active(), app)
+        {
+            Panel::Open => self.input.start(),
+            Panel::Close => self.input.stop(),
+            Panel::Leave => {}
         }
-        let want = app.typing();
-        if want != self.open {
-            if want {
-                self.input.start();
-            } else {
-                self.input.stop();
+        // SDL-webOS turns every text event off along with its keyboard. A real
+        // one is still there.
+        if !self.input.is_active() {
+            // SAFETY: SDL is up, and this only sets a flag of its own.
+            unsafe {
+                let text = sdl2::sys::SDL_EventType::SDL_TEXTINPUT as u32;
+                sdl2::sys::SDL_EventState(text, sdl2::sys::SDL_ENABLE as i32);
             }
-            self.open = want;
         }
-        dismissed
+        was != app.typing()
+    }
+}
+
+/// What to do with the TV's on-screen keyboard.
+#[derive(Debug, PartialEq)]
+enum Panel {
+    Open,
+    Close,
+    Leave,
+}
+
+/// Tells the TV's on-screen keyboard from a real one. The TV hides its own at
+/// the first key of a real one, which must not end the typing; when the person
+/// hides it (its Done, or Back), it does.
+#[derive(Default)]
+struct Typing {
+    /// The on-screen keyboard is up.
+    panel: bool,
+    /// The app has a field open, as of the last step.
+    field: bool,
+    /// When the last text arrived.
+    last: Option<Instant>,
+}
+
+impl Typing {
+    /// How close to a letter the on-screen keyboard has to go away, for the
+    /// letter to be the reason.
+    const AT_ONCE: Duration = Duration::from_millis(500);
+
+    /// `active` is false when SDL-webOS has turned text off: its keyboard went
+    /// away, without always sending a key for it.
+    fn step(&mut self, now: Instant, active: bool, app: &mut App) -> Panel {
+        let by_hand = self
+            .last
+            .is_some_and(|t| now.saturating_duration_since(t) < Self::AT_ONCE);
+        if self.panel && !active {
+            self.panel = false;
+            if !by_hand {
+                app.keyboard_closed();
+            }
+        }
+        let opened = app.typing() && !self.field;
+        self.field = app.typing();
+        // A field that a real keyboard opened by typing does not need another.
+        if opened && !self.panel && !by_hand {
+            self.panel = true;
+            return Panel::Open;
+        }
+        if self.panel && !self.field {
+            self.panel = false;
+            return Panel::Close;
+        }
+        Panel::Leave
     }
 }
 
@@ -459,6 +531,58 @@ mod tests {
             keymod: Mod::empty(),
             repeat,
         }
+    }
+
+    /// The TV with a real keyboard: a letter arrives, and the TV hides its own
+    /// keyboard for it.
+    #[test]
+    fn a_real_keyboard_types_more_than_one_letter() {
+        let mut app = App::new(Strings::new("en"));
+        let mut t = Typing::default();
+        let mut now = Instant::now();
+        let mut letter = |t: &mut Typing, app: &mut App, l: &str| {
+            now += Duration::from_secs(1);
+            t.last = Some(now);
+            app.text_input(l);
+            now
+        };
+        app.start_search();
+        assert_eq!(t.step(Instant::now(), true, &mut app), Panel::Open);
+        for (k, l) in ["n", "u", "v"].into_iter().enumerate() {
+            let now = letter(&mut t, &mut app, l);
+            // Only at the first one is there a keyboard to hide.
+            assert_eq!(t.step(now, k > 0, &mut app), Panel::Leave, "{l}");
+            assert!(app.typing(), "{l}");
+        }
+        // Enter ends it, and the next letters start again without the panel.
+        app.key(Key::Ok);
+        let later = Instant::now() + Duration::from_secs(60);
+        assert_eq!(t.step(later, true, &mut app), Panel::Leave);
+        assert!(!app.typing());
+        let now = letter(&mut t, &mut app, "i");
+        assert_eq!(t.step(now, true, &mut app), Panel::Leave);
+        assert!(app.typing());
+    }
+
+    #[test]
+    fn hiding_the_tvs_own_keyboard_ends_the_typing() {
+        let mut app = App::new(Strings::new("en"));
+        let mut t = Typing::default();
+        let start = Instant::now();
+        app.start_search();
+        assert_eq!(t.step(start, true, &mut app), Panel::Open);
+        t.last = Some(start);
+        app.text_input("n");
+        let later = start + Duration::from_secs(2);
+        assert_eq!(t.step(later, true, &mut app), Panel::Leave);
+        assert_eq!(t.step(later, false, &mut app), Panel::Leave);
+        assert!(!app.typing());
+        // Opened again with the remote, the panel comes back; leaving the field
+        // takes it away.
+        app.start_search();
+        assert_eq!(t.step(later, true, &mut app), Panel::Open);
+        app.key(Key::Ok);
+        assert_eq!(t.step(later, true, &mut app), Panel::Close);
     }
 
     #[test]
