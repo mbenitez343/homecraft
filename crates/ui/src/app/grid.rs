@@ -1,13 +1,14 @@
 //! The page header and the grid of app cards.
 
-use super::widgets::{draw_icon, pill, strip_markup};
+use super::widgets::{draw_icon, pill, size_text, strip_markup};
 use super::{
     App, CARD_H, COLS, CONTENT_W, CONTENT_X, Focus, GAP, GRID_TOP, H, Hit, Icons, ROW_H, SIDEBAR_W,
     W,
 };
 use crate::gfx::{Color, Gfx, Rect};
 use crate::text::{Fonts, Weight};
-use homecraft_core::catalog::Entry;
+use homecraft_core::catalog::{Entry, Filter};
+use homecraft_core::order::Order;
 use homecraft_core::repo::RootRequired;
 
 impl App {
@@ -83,6 +84,14 @@ impl App {
         } else {
             self.filter_title(self.filter).to_owned()
         };
+        // Up to the buttons, which were there in the last frame, and the count.
+        let buttons = self.sort.under;
+        let title = if self.settings.open || buttons.w == 0.0 {
+            title
+        } else {
+            let room = buttons.x - CONTENT_X - 90.0;
+            fonts.ellipsize(&title, 46.0, Weight::Semibold, room)
+        };
         let adv = fonts.draw(
             gfx,
             &title,
@@ -106,10 +115,11 @@ impl App {
             Weight::Regular,
             self.pal.faint,
         );
-        if let Some(s) = &self.status {
+        let line = self.header_line();
+        if !line.is_empty() {
             fonts.draw(
                 gfx,
-                s,
+                &line,
                 CONTENT_X,
                 112.0,
                 19.0,
@@ -118,6 +128,27 @@ impl App {
             );
         }
         self.draw_header_buttons(gfx, fonts);
+    }
+
+    /// Under the title: the room left, on the installed apps, and what is loading
+    /// or failing.
+    fn header_line(&self) -> String {
+        let installed = self.filter == Filter::Installed && self.query.trim().is_empty();
+        let free = self
+            .space
+            .filter(|_| installed && !self.settings.open)
+            .map(|(free, all)| {
+                let (free, all) = (size_text(free), size_text(all));
+                self.strings
+                    .fmt("header.free", &[("s", &free), ("t", &all)])
+            });
+        let dates = (self.reading_dates && self.view.order == Order::Date)
+            .then(|| self.strings.get("header.reading_dates").to_owned());
+        [free, self.status.clone(), dates]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("  ·  ")
     }
 
     pub(super) fn draw_grid(&mut self, gfx: &mut Gfx, fonts: &mut Fonts, icons: &mut dyn Icons) {
@@ -242,6 +273,22 @@ impl App {
                 14.0,
                 Weight::Semibold,
                 self.pal.warn,
+            );
+        }
+        // What the list is sorted by, on the icon's bottom line.
+        if let Some(figure) = self.figure_text(e) {
+            let size = 16.0;
+            let room = r.w - 48.0 - ir.w - 10.0;
+            let figure = fonts.ellipsize(&figure, size, Weight::Semibold, room);
+            let w = fonts.measure(&figure, size, Weight::Semibold);
+            fonts.draw(
+                gfx,
+                &figure,
+                r.x + r.w - 24.0 - w,
+                ir.y + ir.h - 20.0,
+                size,
+                Weight::Semibold,
+                body,
             );
         }
         let tw = r.w - 48.0;

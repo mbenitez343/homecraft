@@ -2,7 +2,7 @@
 
 ## Crates
 
-- `crates/core` has no SDL and no network, so all of it can be tested on a computer. It parses repos (`repo`, `url`), works out what a source link points at (`source`), merges everything into one catalogue (`catalog`, `category`, `version`) and keeps the settings (`config`).
+- `crates/core` has no SDL and no network, so all of it can be tested on a computer. It parses repos (`repo`, `url`), works out what a source link points at (`source`), merges everything into one catalogue (`catalog`, `category`, `order`, `version`) and keeps the settings (`config`).
 - `crates/ui` has the renderer (`gfx`, `text`), the styles (`theme`), the translations (`i18n`) and the screens (`app`). It knows nothing about the network or the TV.
 - `crates/app` is the executable: the window and event loop (`main`), and everything that waits for something (`http`, `repos`, `icons`, `companion`, `backend`). `webos` and `luna` are only built for the TV, with the `webos` feature.
 
@@ -29,6 +29,9 @@ A link ending in `.json` is a repo in the webosbrew format, or the manifest of a
 - **The saved copy is shown first**, and the network answer replaces it when it arrives. If one source is slow, the others don't wait for it.
 - **GitHub releases are read from the web pages, not the API.** The API allows 60 requests an hour without a token, and that runs out quickly. The API is the fallback if the pages change, and gives the description of projects that only publish an `.ipk`.
 - **An installed app gets its updates from the source it came from.** Forks often keep the id of the original app, so a newer version somewhere else can be a different app. If its source goes away there are no updates until you pick another one on the app's page. Automatic updates only touch apps whose source is known (`Follows` in `catalog.rs`).
+- **Several builds of an app in one source are its variants**, and you pick one. Updates bring the same one. If it isn't known which one is installed, Homecraft asks instead of guessing.
+- **Release dates come from each project's releases feed**, because repos don't have them. They are only read when the list is sorted by date.
+- **An app without screenshots shows the pictures in its project's README**, leaving out what doesn't look like a screenshot.
 - **Homecraft itself only updates from the project it was built for**, `HOMECRAFT_FEED`, whatever other sources offer.
 - **One bad entry never breaks a whole repo.** It is skipped with a warning.
 

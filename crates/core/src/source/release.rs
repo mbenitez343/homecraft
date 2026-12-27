@@ -22,6 +22,8 @@ pub struct Release {
     pub repo_json: Option<String>,
     pub manifests: Vec<String>,
     pub ipks: Vec<Asset>,
+    /// The other 32-bit IPKs: more builds, or older versions, of the same apps.
+    pub spare: Vec<Asset>,
     /// `*.sha256` / `SHA256SUMS` files, for IPKs the forge gives no digest for.
     pub checksums: Vec<String>,
 }
@@ -145,14 +147,14 @@ fn release_from(tag: &str, assets: impl Iterator<Item = Asset>) -> Release {
             r.checksums.push(a.url);
         }
     }
-    r.ipks = pick_ipks(ipks);
+    (r.ipks, r.spare) = pick_ipks(ipks);
     r
 }
 
 /// IPK file names are `<id>_<version>_<arch>[_variant].ipk`. Keep one per app id:
 /// 64-bit builds are dropped (webOS userland is 32-bit ARM), and of the rest the
 /// newest version and then the plainest name wins, so `…_all.ipk` beats `…_all_webOS22+.ipk`.
-fn pick_ipks(mut ipks: Vec<Asset>) -> Vec<Asset> {
+fn pick_ipks(mut ipks: Vec<Asset>) -> (Vec<Asset>, Vec<Asset>) {
     ipks.retain(|a| {
         let n = a.name.to_ascii_lowercase();
         !(n.contains("aarch64") || n.contains("arm64") || n.contains("x86") || n.contains("amd64"))
@@ -162,16 +164,72 @@ fn pick_ipks(mut ipks: Vec<Asset>) -> Vec<Asset> {
         version::compare(&version(b), &version(a)).then(a.name.len().cmp(&b.name.len()))
     });
     let mut seen = Vec::new();
-    ipks.retain(|a| {
+    ipks.into_iter().partition(|a| {
         let id = ipk_id_version(&a.name).map(|(id, _)| id);
-        if seen.contains(&id) {
-            false
-        } else {
-            seen.push(id);
-            true
+        let first = !seen.contains(&id);
+        seen.push(id);
+        first
+    })
+}
+
+/// Which of `files` is the build of the app `id` called `wanted`, knowing the
+/// names of all its builds. Only a file named `<id>_<version>_<arch>` and
+/// exactly one of the names counts, or no name for the standard build or the
+/// only one no file is named after. None when in doubt: another build, or
+/// another app, would be installed as if it were this one.
+pub fn file_of_build(files: &[&str], id: &str, wanted: &str, names: &[String]) -> Option<usize> {
+    let bare = |s: &str| -> String {
+        let s = s.chars().filter(char::is_ascii_alphanumeric);
+        s.collect::<String>().to_ascii_lowercase()
+    };
+    let newest = files
+        .iter()
+        .filter_map(|f| ipk_id_version(f))
+        .filter(|(i, _)| i == id)
+        .map(|(_, v)| v)
+        .max_by(|a, b| version::compare(a, b))?;
+    // What each file of that version calls its build: nothing, or something.
+    let mut said: Vec<(usize, String)> = Vec::new();
+    for (k, f) in files.iter().enumerate() {
+        // A file that does not say whose it is could be this app's too.
+        let (i, v) = ipk_id_version(f)?;
+        if i != id || v != newest {
+            continue;
         }
-    });
-    ipks
+        let rest = f.strip_suffix(".ipk")?.splitn(3, '_').nth(2).unwrap_or("");
+        let words = rest.split(['_', '-', '.', '+', ' ']);
+        let name =
+            words.filter(|w| !matches!(bare(w).as_str(), "arm" | "armv7" | "armv7a" | "all"));
+        said.push((k, name.map(bare).collect()));
+    }
+    let is_named = |name: &str| said.iter().any(|(_, s)| s == name);
+    let one = |name: &str| {
+        let mut found = said.iter().filter(|(_, s)| s == name);
+        let first = found.next();
+        first.filter(|_| found.next().is_none()).map(|(k, _)| *k)
+    };
+    // `HDR+` and `HDR`, or names in another script, cannot be told apart here.
+    let clear = |n: &String| bare(n).is_empty() == n.is_empty();
+    let same = |n: &String| names.iter().filter(|m| bare(m) == bare(n)).count() > 1;
+    if !names.iter().all(clear) || names.iter().any(same) {
+        return None;
+    }
+    let names: Vec<String> = names.iter().map(|n| bare(n)).collect();
+    let wanted = bare(wanted);
+    if !wanted.is_empty() && is_named(&wanted) {
+        return one(&wanted);
+    }
+    let known = said.iter().all(|(_, s)| s.is_empty() || names.contains(s));
+    let standard = matches!(wanted.as_str(), "" | "standard" | "default");
+    let last = names.len() > 1
+        && names
+            .iter()
+            .all(|n| *n == wanted || (!n.is_empty() && is_named(n)));
+    if known && (standard || last) {
+        one("")
+    } else {
+        None
+    }
 }
 
 /// `com.example.app_1.2.3_all.ipk` → (`com.example.app`, `1.2.3`).
@@ -268,6 +326,9 @@ pub fn package_from_ipk(
         webos_release: None,
         screenshots: Vec::new(),
         category: None,
+        variant: None,
+        downloads: None,
+        stars: None,
     })
 }
 
@@ -310,6 +371,76 @@ mod tests {
                 .unwrap()
                 .manifest
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn a_build_is_told_by_its_file_or_not_at_all() {
+        let pick = |files: &[&str], wanted: &str, names: &[&str]| {
+            let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+            file_of_build(files, "a.b", wanted, &names)
+        };
+        // As their projects name them.
+        let files = ["a.b_2.0.8_arm.ipk", "a.b_2.0.8_arm-highcache.ipk"];
+        let two = ["standard", "high cache"];
+        assert_eq!(pick(&files, "standard", &two), Some(0));
+        assert_eq!(pick(&files, "high cache", &two), Some(1));
+        let files = [
+            "a.b_0.4.2_earc_all.ipk",
+            "a.b_0.4.2_all.ipk",
+            "a.b_0.4.1_all.ipk",
+        ];
+        assert_eq!(pick(&files, "eARC", &["standard", "eARC"]), Some(0));
+        assert_eq!(pick(&files, "standard", &["standard", "eARC"]), Some(1));
+        // The only one left without a file of its name.
+        let files = ["a.b_1.0_arm.ipk", "a.b_1.0_arm-fullhd.ipk"];
+        assert_eq!(pick(&files, "4K/8K", &["4K/8K", "Full HD"]), Some(0));
+
+        let hd = ["HD", "FHD"];
+        let none: [(&[&str], &str, &[&str]); 14] = [
+            // Another build's name has this one's in it.
+            (&["a.b_1.0_arm-fhd.ipk"], "HD", &hd),
+            (
+                &["a.b_1.0_arm.ipk", "a.b_1.0_arm-webos-native.ipk"],
+                "web",
+                &["web", "native"],
+            ),
+            // Something nobody has said what it is.
+            (
+                &["a.b_1.0_720.ipk", "a.b_1.0_fullhd.ipk"],
+                "4K",
+                &["4K", "Full HD"],
+            ),
+            (&["a.b_1.0_arm.ipk", "a.b_1.0_big.ipk"], "standard", &two),
+            // The only file there is, of another build or of who knows which.
+            (&["a.b_1.0_FullHD.ipk"], "4K", &["4K", "Full HD"]),
+            (&["a.b_1.0_arm.ipk"], "4K", &["4K", "Full HD"]),
+            (&["a.b_1.0_arm.ipk"], "4K", &["4K"]),
+            // One that does not say whose it is, and one of another app.
+            (&["a.b_1.0_arm.ipk", "app-FullHD.ipk"], "standard", &two),
+            (&["c.d_1.0_arm.ipk"], "standard", &two),
+            (
+                &["a.b_1.0_arm.ipk", "c.d_1.0_arm-highcache.ipk"],
+                "high cache",
+                &two,
+            ),
+            // The plain file is of the build with no name.
+            (&["a.b_1.0_all.ipk"], "eARC", &["", "eARC"]),
+            (&["a.b_1.0_arm.ipk", "a.b_1.0_all.ipk"], "standard", &two),
+            // Names that files cannot tell apart.
+            (
+                &["a.b_1.0_hdr.ipk", "a.b_1.0_hdrplus.ipk"],
+                "HDR+",
+                &["HDR", "HDR+"],
+            ),
+            (&["a.b_1.0_arm.ipk"], "高清", &["高清", "FHD"]),
+        ];
+        for (files, wanted, names) in none {
+            assert_eq!(pick(files, wanted, names), None, "{wanted} in {files:?}");
+        }
+        assert_eq!(
+            pick(&["a.b_1.0_hd.ipk", "a.b_1.0_fhd.ipk"], "HD", &hd),
+            Some(0)
         );
     }
 

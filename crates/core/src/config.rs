@@ -4,6 +4,7 @@
 //! WebAppMgr's localStorage, which WAM recreates at will. This file is written
 //! atomically, and the previous good copy is kept as `config.json.bak`.
 
+use crate::catalog::Picked;
 use crate::source::{self, Kind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -119,6 +120,10 @@ pub struct Config {
     /// come from there and not from a fork with the same id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub installed_from: BTreeMap<String, String>,
+    /// Which build of an app is installed, when its source has several (by app
+    /// id), so its updates bring the same one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub variants: BTreeMap<String, Picked>,
     /// Sources from `repos.d/`, re-read on every reload and never written here:
     /// the files are their own record.
     #[serde(skip)]
@@ -148,9 +153,12 @@ pub struct Settings {
     /// A colour theme id; None is the default theme.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
-    /// List order: None is by name, `installed` puts updates and installed apps first.
+    /// List order, an `Order::slug`: None is by name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sort: Option<String>,
+    /// That order the other way round.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sort_reversed: bool,
     /// App ids shown before all others, in the order they were pinned.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pinned: Vec<String>,
@@ -195,6 +203,7 @@ impl Default for Config {
             builtins: BTreeMap::new(),
             settings: Settings::default(),
             installed_from: BTreeMap::new(),
+            variants: BTreeMap::new(),
             last_run_version: None,
             hbc_import: None,
             files: Vec::new(),
@@ -484,6 +493,14 @@ fn read(path: &Path, warnings: &mut Vec<String>) -> Result<Config, String> {
     for (id, url) in object("installedFrom") {
         if let Some(u) = url.as_str() {
             config.installed_from.insert(id.clone(), u.to_owned());
+        }
+    }
+    for (id, name) in object("variants") {
+        match serde_json::from_value(name.clone()) {
+            Ok(picked) => {
+                config.variants.insert(id.clone(), picked);
+            }
+            Err(e) => warnings.push(format!("variants.{id} ignored: {e}")),
         }
     }
     config.last_run_version = o

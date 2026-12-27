@@ -42,6 +42,24 @@ pub fn resolve(base: &str, href: &str) -> String {
     format!("{scheme}://{host}/{}{tail}", segments.join("/"))
 }
 
+/// Whether `url` names a host on the internet: not an address in numbers, nor a
+/// name only a home network knows. For links nobody chose to follow.
+pub fn is_public(url: &str) -> bool {
+    let Some((_, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let host = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
+    if host.contains(['@', '[']) {
+        return false;
+    }
+    let host = host.split(':').next().unwrap_or("").to_ascii_lowercase();
+    let last = host.trim_end_matches('.').rsplit_once('.').map(|(_, l)| l);
+    last.is_some_and(|l| {
+        l.starts_with(|c: char| c.is_ascii_alphabetic())
+            && !["local", "localhost", "lan", "home", "internal", "arpa"].contains(&l)
+    })
+}
+
 /// Whether `s` starts with a scheme (`https:`, `data:`), as opposed to having
 /// one somewhere in its path or query.
 fn has_scheme(s: &str) -> bool {
@@ -69,6 +87,23 @@ pub fn resolve_trusted(base: &str, href: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hosts_at_home_are_not_public() {
+        for url in [
+            "https://192.0.2.1/a.png",
+            "https://localhost:8443/b.png",
+            "https://[::1]/c.png",
+            "https://nas/d.png",
+            "https://tv.local/e.png",
+            "https://a.com@10.0.0.1/f.png",
+            "https://0x7f.1/g.png",
+            "https://10.0.0.1./h.png",
+        ] {
+            assert!(!is_public(url), "{url}");
+        }
+        assert!(is_public("https://i.imgur.com/a.png") && is_public("https://a.b:8080/x"));
+    }
 
     const BASE: &str = "https://repo.webosbrew.org/api/apps.json";
 

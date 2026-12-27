@@ -1,8 +1,9 @@
 //! Real repository indexes saved on 2026-10-25 (`fixtures/repos/`) plus broken ones.
 
-use homecraft_core::catalog::{Catalog, Filter, Follows};
+use homecraft_core::catalog::{Catalog, Filter, Follows, Picked};
 use homecraft_core::category::{Category, CategoryMap};
 use homecraft_core::config::{self, Config, ConfigStore, LoadedFrom, Origin, SourceKey};
+use homecraft_core::order::Order;
 use homecraft_core::repo::{RepoIndex, RootRequired, parse_index};
 use std::collections::HashMap;
 use std::fs;
@@ -149,8 +150,14 @@ fn catalog_merges_and_categorizes() {
     assert_eq!(yt.repo, CENTRAL);
     assert!(!yt.has_update());
     assert_eq!(yt.alternatives.len(), 1);
-    assert_eq!(yt.alternatives[0].0, "yt");
-    assert!(yt.alternatives[0].1.as_deref().unwrap().starts_with("0.8"));
+    assert_eq!(yt.alternatives[0].repo, "yt");
+    assert!(
+        yt.alternatives[0]
+            .version
+            .as_deref()
+            .unwrap()
+            .starts_with("0.8")
+    );
     assert_eq!(catalog.update_count(), 0);
     assert_eq!(catalog.list(Filter::Installed, "").len(), 2);
 
@@ -579,6 +586,123 @@ fn an_installed_app_never_moves_to_another_source_by_itself() {
 }
 
 #[test]
+fn the_builds_of_one_source_are_variants_and_not_other_sources() {
+    let package = |title: &str, version: &str, more: &str| {
+        format!(
+            r#"{{"id":"a.b","title":"{title}",{more}"manifest":{{"id":"a.b","version":"{version}",
+            "ipkUrl":"a.ipk","ipkHash":{{"sha256":"{}"}}}}}}"#,
+            "a".repeat(64)
+        )
+    };
+    let index = |packages: &[String]| {
+        let json = format!(r#"{{"packages":[{}]}}"#, packages.join(","));
+        parse_index(json.as_bytes(), "https://r/repo.json").unwrap()
+    };
+    let two = index(&[
+        package(
+            "App (1080p)",
+            "2.0",
+            r#""variant":"1080p","stats":{"downloads":5,"stars":2},"#,
+        ),
+        package("App (720p)", "2.0", ""),
+    ]);
+    let other = one_app("a.b", "1.9");
+    let entry = |have: Option<&str>, picked: &[(&str, &str)]| {
+        let have = have.map(|v| ("a.b".to_owned(), v.to_owned()));
+        let picked = picked
+            .iter()
+            .map(|(id, name)| {
+                let name = Some((*name).to_owned());
+                let version = "1.0".to_owned();
+                ((*id).to_owned(), Picked { name, version })
+            })
+            .collect();
+        let c = Catalog::build_with_own(
+            [("https://one/r.json", &two), ("https://two/r.json", &other)],
+            &CategoryMap::default(),
+            &have.into_iter().collect(),
+            &HashMap::from([("a.b".to_owned(), "https://one/r.json".to_owned())]),
+            &picked,
+            None,
+        );
+        c.get("a.b").unwrap().clone()
+    };
+    let e = entry(None, &[]);
+    let names: Vec<&str> = e.variants.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["1080p", "720p"], "from the field, or the title");
+    assert_eq!(
+        (e.package.title.as_str(), e.variant.as_deref()),
+        ("App", Some("1080p"))
+    );
+    assert_eq!((e.package.downloads, e.package.stars), (Some(5), Some(2)));
+    assert_eq!(e.alternatives.len(), 1);
+    assert!(!e.variant_unknown);
+
+    let e = entry(Some("1.0"), &[("a.b", "720p")]);
+    assert_eq!(e.variant.as_deref(), Some("720p"));
+    assert!(e.has_update() && !e.variant_unknown);
+    // The one it had is gone, or was never said.
+    assert!(entry(Some("1.0"), &[("a.b", "4K")]).variant_unknown);
+    assert!(entry(Some("2.0"), &[]).variant_unknown);
+    // Something else installed a newer one since.
+    assert!(entry(Some("1.5"), &[("a.b", "720p")]).variant_unknown);
+
+    // Two copies with nothing to tell them apart: the newest, as before.
+    let same = index(&[package("App", "1.0", ""), package("App", "1.1", "")]);
+    let c = Catalog::build(
+        [("https://r/repo.json", &same)],
+        &CategoryMap::default(),
+        &HashMap::new(),
+        &HashMap::new(),
+    );
+    let e = c.get("a.b").unwrap();
+    assert_eq!(e.available_version(), Some("1.1"));
+    assert!(e.variants.is_empty() && e.variant.is_none());
+}
+
+#[test]
+fn installed_first_puts_updates_before_the_rest() {
+    let (a, b, c) = (
+        one_app("a.a", "1.0"),
+        one_app("b.b", "1.0"),
+        one_app("c.c", "2.0"),
+    );
+    let mut catalog = Catalog::build(
+        [("r1", &a), ("r2", &b), ("r3", &c)],
+        &CategoryMap::default(),
+        &HashMap::from([("b.b", "1.0"), ("c.c", "1.0")].map(|(i, v)| (i.into(), v.into()))),
+        &HashMap::new(),
+    );
+    let ids =
+        |c: &Catalog| -> Vec<String> { c.entries().iter().map(|e| e.package.id.clone()).collect() };
+    catalog.sort(Order::Installed, false, |_| None);
+    assert_eq!(ids(&catalog), ["c.c", "b.b", "a.a"]);
+    catalog.sort(Order::Installed, true, |_| None);
+    assert_eq!(ids(&catalog), ["a.a", "b.b", "c.c"]);
+    catalog.sort(Order::Name, true, |_| None);
+    assert_eq!(ids(&catalog), ["c.c", "b.b", "a.a"]);
+}
+
+#[test]
+fn the_variant_picked_survives_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ConfigStore::new(dir.path());
+    let mut config = Config::default();
+    let picked = |name: Option<&str>| Picked {
+        name: name.map(str::to_owned),
+        version: "1.0".into(),
+    };
+    config.variants.insert("a.b".into(), picked(Some("4K/8K")));
+    config.variants.insert("c.d".into(), picked(None));
+    config.settings.sort = Some("size".into());
+    config.settings.sort_reversed = true;
+    store.save(&config).unwrap();
+    let loaded = store.load();
+    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+    assert_eq!(loaded.config, config);
+}
+
+#[test]
 fn an_own_id_comes_only_from_its_own_source() {
     let (own, other) = (one_app("me.app", "0.2.8"), one_app("me.app", "99.0.0"));
     let installed = HashMap::from([("me.app".to_owned(), "0.2.7".to_owned())]);
@@ -590,6 +714,7 @@ fn an_own_id_comes_only_from_its_own_source() {
             &CategoryMap::default(),
             &installed,
             &recorded,
+            &Default::default(),
             Some(("me.app", "own")),
         )
     };

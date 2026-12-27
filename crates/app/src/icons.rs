@@ -3,9 +3,9 @@
 //! waits for any of it; a card shows its placeholder until the icon arrives.
 
 use crate::http::{self, USER_AGENT, write_whole};
-use homecraft_ui::app::Icons;
+use homecraft_ui::app::{Icons, Picture};
 use homecraft_ui::gfx::{Gfx, IMAGE_SLOT, IMAGE_SLOTS, PICTURE_H, PICTURE_W};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
@@ -19,6 +19,8 @@ const MAX_ALLOC: u64 = 96 * 1024 * 1024;
 const REFRESH: Duration = Duration::from_secs(7 * 24 * 3600);
 /// A request for a screenshot rather than an icon carries this before its URL.
 const PICTURE: &str = "picture:";
+/// The same for a picture that may be no screenshot (`cover_vetted`).
+const VETTED: &str = "vetted:";
 /// Decoded screenshots kept in memory, so cycling through an app's is instant.
 const KEEP_PICTURES: usize = 4;
 
@@ -41,6 +43,8 @@ pub struct IconStore {
     /// and the one the picture texture holds.
     pictures: HashMap<String, Option<Vec<u8>>>,
     picture_order: Vec<String>,
+    /// Screenshots asked for and not here yet.
+    pending: HashSet<String>,
     wanted: Option<String>,
     shown: Option<String>,
 }
@@ -61,16 +65,27 @@ impl IconStore {
                     .user_agent(USER_AGENT)
                     .build()
                     .into();
+                // An address from a README must not lead to a device at home,
+                // and those have no https.
+                let strict: ureq::Agent = ureq::Agent::config_builder()
+                    .timeout_global(Some(Duration::from_secs(12)))
+                    .user_agent(USER_AGENT)
+                    .https_only(true)
+                    .build()
+                    .into();
                 loop {
                     let Ok(url) = req_rx.lock().unwrap().recv() else {
                         return;
                     };
                     // A decoder that panics costs its image, not the worker.
-                    let rgba = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match url
-                        .strip_prefix(PICTURE)
-                    {
-                        Some(u) => obtain(&agent, &cache_dir, u, cover),
-                        None => obtain(&agent, &cache_dir, &url, fit),
+                    let rgba = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        if let Some(u) = url.strip_prefix(PICTURE) {
+                            obtain(&agent, &cache_dir, u, |i| Some(cover(i)))
+                        } else if let Some(u) = url.strip_prefix(VETTED) {
+                            obtain(&strict, &cache_dir, u, cover_vetted)
+                        } else {
+                            obtain(&agent, &cache_dir, &url, |i| Some(fit(i)))
+                        }
                     }))
                     .ok()
                     .flatten();
@@ -89,6 +104,7 @@ impl IconStore {
             in_flight: 0,
             pictures: HashMap::new(),
             picture_order: Vec::new(),
+            pending: HashSet::new(),
             wanted: None,
             shown: None,
         }
@@ -100,7 +116,11 @@ impl IconStore {
         self.clock += 1;
         while let Ok((url, rgba)) = self.rx.try_recv() {
             self.in_flight -= 1;
-            if let Some(u) = url.strip_prefix(PICTURE) {
+            if let Some(u) = url
+                .strip_prefix(PICTURE)
+                .or_else(|| url.strip_prefix(VETTED))
+            {
+                self.pending.remove(u);
                 self.picture_order.push(u.to_owned());
                 self.pictures.insert(u.to_owned(), rgba);
                 if self.picture_order.len() > KEEP_PICTURES {
@@ -153,20 +173,49 @@ impl IconStore {
     }
 
     pub fn busy(&self) -> bool {
-        self.in_flight > 0
+        // Or a picture is here and only has to be put on screen.
+        let waiting = self.wanted != self.shown
+            && self
+                .wanted
+                .as_ref()
+                .is_some_and(|u| matches!(self.pictures.get(u), Some(Some(_))));
+        self.in_flight > 0 || waiting
+    }
+
+    /// Ask for a screenshot, or count it as used if it is here.
+    fn ask_picture(&mut self, url: &str, vet: bool) {
+        if let Some(k) = self.picture_order.iter().position(|u| u == url) {
+            let u = self.picture_order.remove(k);
+            self.picture_order.push(u);
+        } else if self.pending.insert(url.to_owned()) {
+            self.in_flight += 1;
+            let kind = if vet { VETTED } else { PICTURE };
+            let _ = self.tx.send(format!("{kind}{url}"));
+        }
     }
 }
 
 impl Icons for IconStore {
-    fn picture(&mut self, url: &str) -> bool {
+    fn preload(&mut self, url: &str, vet: bool) {
+        self.ask_picture(url, vet);
+    }
+
+    fn picture(&mut self, url: &str, vet: bool) -> Picture {
         if self.wanted.as_deref() != Some(url) {
             self.wanted = Some(url.to_owned());
-            if !self.pictures.contains_key(url) {
-                self.in_flight += 1;
-                let _ = self.tx.send(format!("{PICTURE}{url}"));
-            }
+            self.ask_picture(url, vet);
         }
-        self.shown.as_deref() == Some(url)
+        if self.shown.as_deref() == Some(url) {
+            Picture::Ready
+        } else if matches!(self.pictures.get(url), Some(None)) {
+            // Said once: asking again tries again.
+            self.pictures.remove(url);
+            self.picture_order.retain(|u| u != url);
+            self.wanted = None;
+            Picture::Failed
+        } else {
+            Picture::Loading
+        }
     }
 
     fn slot(&mut self, url: &str) -> Option<usize> {
@@ -193,10 +242,10 @@ fn obtain(
     agent: &ureq::Agent,
     cache_dir: &Path,
     url: &str,
-    shape: fn(image::RgbaImage) -> Vec<u8>,
+    shape: fn(image::RgbaImage) -> Option<Vec<u8>>,
 ) -> Option<Vec<u8>> {
     if let Some(data) = url.strip_prefix("data:") {
-        return decode(&decode_data_uri(data)?).map(shape);
+        return decode(&decode_data_uri(data)?).and_then(shape);
     }
     let path = cache_dir.join(format!("{:016x}", fnv(url)));
     let recent = std::fs::metadata(&path)
@@ -206,14 +255,14 @@ fn obtain(
         .is_some_and(|age| age < REFRESH);
     let saved = || decode(&std::fs::read(&path).ok()?);
     if recent && let Some(img) = saved() {
-        return Some(shape(img));
+        return shape(img);
     }
     let fetched = download(agent, url).and_then(|bytes| {
         let img = decode(&bytes)?;
         let _ = write_whole(&path, &bytes);
         Some(img)
     });
-    fetched.or_else(saved).map(shape)
+    fetched.or_else(saved).and_then(shape)
 }
 
 fn download(agent: &ureq::Agent, url: &str) -> Option<Vec<u8>> {
@@ -250,6 +299,14 @@ fn cover(img: image::RgbaImage) -> Vec<u8> {
         )
         .into_rgba8()
         .into_raw()
+}
+
+/// `cover`, for a picture from a README: nothing if it is too small to be a
+/// screenshot of a TV, or not wide like one.
+fn cover_vetted(img: image::RgbaImage) -> Option<Vec<u8>> {
+    let (w, h) = img.dimensions();
+    let wide = w * 10 >= h * 13 && w * 10 <= h * 24;
+    (w >= 480 && wide).then(|| cover(img))
 }
 
 /// Scale to fit an IMAGE_SLOT square, centred on transparent.
@@ -321,6 +378,35 @@ mod tests {
         assert!(decode(&png(64, 64)).is_some());
         assert!(decode(&png(MAX_SIDE + 1, 1)).is_none());
         assert!(decode(b"<html>").is_none());
+    }
+
+    #[test]
+    fn a_screenshot_is_asked_for_once_and_the_last_used_stay() {
+        let mut s = IconStore::new(std::env::temp_dir().join("homecraft-picture-tests"));
+        // Nothing answers: these addresses go nowhere.
+        s.tx = channel().0;
+        s.preload("two", true);
+        assert_eq!(s.picture("two", true), Picture::Loading);
+        s.preload("two", true);
+        assert_eq!(s.in_flight, 1);
+        for u in ["one", "two"] {
+            s.pending.remove(u);
+            s.pictures.insert(u.into(), Some(Vec::new()));
+            s.picture_order.push(u.into());
+        }
+        s.in_flight = 0;
+        assert!(s.busy(), "it is here and not on screen");
+        s.preload("one", true);
+        assert_eq!(s.picture_order, ["two", "one"]);
+    }
+
+    #[test]
+    fn a_picture_from_a_readme_must_look_like_a_screenshot() {
+        let ok = |w, h| cover_vetted(image::RgbaImage::new(w, h)).is_some();
+        assert!(ok(1920, 1080) && ok(640, 480));
+        assert!(!ok(320, 180), "too small");
+        assert!(!ok(1080, 1920) && !ok(1024, 1024), "not wide");
+        assert!(!ok(1600, 300), "a banner");
     }
 
     #[test]

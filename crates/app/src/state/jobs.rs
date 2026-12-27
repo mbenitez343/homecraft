@@ -6,6 +6,7 @@ use super::State;
 use super::error::error_kind;
 use crate::backend::{Event, Step};
 use crate::self_update;
+use homecraft_core::catalog::{Picked, variants_of};
 use homecraft_core::repo::Manifest;
 use homecraft_ui::app::Op;
 use std::collections::VecDeque;
@@ -15,11 +16,19 @@ pub(super) enum Job {
     Install {
         id: String,
         repo: String,
+        /// The name of the build, empty if it has none.
+        build: String,
+        /// Somebody picked that build among others.
+        picked: bool,
     },
     /// An older version chosen by hand. The app is held there once installed.
     InstallOlder {
         id: String,
-        manifest: Manifest,
+        manifest: Box<Manifest>,
+        /// The source it was chosen from.
+        repo: String,
+        /// Which build it is, when the app has several.
+        variant: Option<String>,
     },
     Uninstall {
         id: String,
@@ -40,10 +49,20 @@ pub(super) struct Jobs {
     waiting: VecDeque<Job>,
 }
 
+/// A build that a source has.
+pub(super) struct Build {
+    pub manifest: Manifest,
+    pub name: String,
+    /// That source has others of the same app.
+    pub several: bool,
+}
+
 struct Running {
     id: String,
     /// The source it is installed from, so its updates come from there too.
     from: Option<String>,
+    /// Which of that source's builds, when it has several.
+    variant: Option<String>,
     /// The version to hold it at.
     hold: Option<String>,
 }
@@ -74,15 +93,33 @@ impl State {
 
     fn start(&mut self, job: Job) {
         match job {
-            Job::Install { id, repo } => match self.manifest_from(&id, &repo) {
-                Some(m) => self.install(id, &m, Some(repo), None),
-                // Its source went away while it waited.
-                None => self.app.set_op(&id, None),
-            },
-            Job::InstallOlder { id, manifest } => {
-                let repo = self.app.entry(&id).map(|e| e.repo.clone());
+            Job::Install {
+                id,
+                repo,
+                build,
+                picked,
+            } => {
+                match self.manifest_from(&id, &repo, Some(&build)) {
+                    Some(offer) => {
+                        // One name among several, or the one it has already had
+                        // to be told by. Other apps need no name.
+                        let same_source = self.config.installed_from.get(&id) == Some(&repo);
+                        let told = same_source && self.config.variants.contains_key(&id);
+                        let variant = (picked || offer.several || told).then_some(build);
+                        self.install(id, &offer.manifest, Some(repo), variant, None);
+                    }
+                    // The sources changed while it waited.
+                    None => self.not_offered(&id),
+                }
+            }
+            Job::InstallOlder {
+                id,
+                manifest,
+                repo,
+                variant,
+            } => {
                 let hold = Some(manifest.version.clone());
-                self.install(id, &manifest, repo, hold);
+                self.install(id, &manifest, Some(repo), variant, hold);
             }
             Job::Uninstall { id } => {
                 self.show_op(&id, None, "op.uninstalling");
@@ -90,13 +127,21 @@ impl State {
                 self.jobs.running = Some(Running {
                     id,
                     from: None,
+                    variant: None,
                     hold: None,
                 });
             }
         }
     }
 
-    fn install(&mut self, id: String, m: &Manifest, from: Option<String>, hold: Option<String>) {
+    fn install(
+        &mut self,
+        id: String,
+        m: &Manifest,
+        from: Option<String>,
+        variant: Option<String>,
+        hold: Option<String>,
+    ) {
         // The catalogue sees to this already. Here nothing can get past it.
         if id == self_update::APP_ID
             && let Some(own) = self_update::feed()
@@ -112,17 +157,44 @@ impl State {
         let events = self.events_tx.clone();
         self.backend
             .install(&id, &m.version, &m.ipk_url, &m.sha256, events);
-        self.jobs.running = Some(Running { id, from, hold });
+        self.jobs.running = Some(Running {
+            id,
+            from,
+            variant,
+            hold,
+        });
     }
 
-    pub(super) fn manifest_from(&self, id: &str, repo: &str) -> Option<Manifest> {
-        self.repos
+    /// What `repo` has to install for `id`: the build called `name`, or without
+    /// a name, the only one there is.
+    pub(super) fn manifest_from(&self, id: &str, repo: &str, name: Option<&str>) -> Option<Build> {
+        let offers = self
+            .repos
             .iter()
             .filter(|f| f.url == repo)
             .flat_map(|f| &f.index.packages)
-            .find(|p| p.id == id)?
-            .manifest
-            .clone()
+            .filter(|p| p.id == id);
+        let builds = variants_of(offers);
+        let several = builds.len() > 1;
+        let (name, p) = match name {
+            Some(wanted) => builds.into_iter().find(|(n, _)| n == wanted)?,
+            None if several => return None,
+            None => builds.into_iter().next()?,
+        };
+        Some(Build {
+            manifest: p.manifest.clone()?,
+            name,
+            several,
+        })
+    }
+
+    /// What was picked is not on offer any more. Another build, or the same app
+    /// from somewhere else, is not the same thing: say so and leave it.
+    pub(super) fn not_offered(&mut self, id: &str) {
+        self.app.set_op(id, None);
+        let e = self.app.strings.get("error.pick_again").to_owned();
+        self.toast("op.failed", &[("e", &e)]);
+        self.app.set_error(id, Some(e));
     }
 
     fn show_op(&mut self, id: &str, progress: Option<f32>, status: &str) {
@@ -195,10 +267,20 @@ impl State {
     /// Record where an app came from and whether it is held at its version.
     /// An uninstall has neither, which forgets both.
     fn remember(&mut self, job: Running) {
+        // As the TV has it: a manifest may write the version in another way.
+        let version = self.backend.installed().remove(&job.id).unwrap_or_default();
         let held = &mut self.config.settings.held;
         match job.hold {
             Some(version) => held.insert(job.id.clone(), version),
             None => held.remove(&job.id),
+        };
+        let variants = &mut self.config.variants;
+        match job.variant {
+            Some(name) => {
+                let name = Some(name);
+                variants.insert(job.id.clone(), Picked { name, version })
+            }
+            None => variants.remove(&job.id),
         };
         let from = &mut self.config.installed_from;
         match job.from {

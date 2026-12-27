@@ -38,6 +38,8 @@ pub enum Step {
 
 pub trait Backend {
     fn installed(&self) -> HashMap<String, String>;
+    /// Bytes free where apps are installed, and how many there are in all.
+    fn space(&self) -> Option<(u64, u64)>;
     fn install(&self, id: &str, version: &str, ipk_url: &str, sha256: &str, events: Sender<Event>);
     fn uninstall(&self, id: &str, events: Sender<Event>);
     /// Open an app. Reports only a failure.
@@ -77,6 +79,10 @@ impl Simulated {
 impl Backend for Simulated {
     fn installed(&self) -> HashMap<String, String> {
         self.installed.lock().unwrap().clone()
+    }
+
+    fn space(&self) -> Option<(u64, u64)> {
+        Some((3_650_722_201, 6_012_954_214))
     }
 
     fn install(

@@ -4,7 +4,7 @@ A homebrew catalogue for rooted LG webOS TVs. I made it because I wanted somethi
 
 ![Homecraft](screenshots/home.png)
 
-Apps are grouped by category on the left. You can sort them A–Z or with your installed ones first, and pin the ones you use most so they stay at the top. Each app's page shows its screenshots and what's new in its latest version.
+Apps are grouped by category on the left. You can sort them by name, size, date, downloads or stars, or with your installed ones first, and pin the ones you use most so they stay at the top. Each app's page shows its screenshots and what's new in its latest version.
 
 When there are updates they show up at the top, with their notes, and you can update one app or all of them at once. If you want, Homecraft can update them by itself, though it never touches the Homebrew Channel. Homecraft updates itself too.
 

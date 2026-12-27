@@ -32,6 +32,11 @@ pub struct Package {
     pub webos_release: Option<String>,
     pub screenshots: Vec<Screenshot>,
     pub category: Option<Category>,
+    /// What tells this package from another build of the same app, `1080p`.
+    pub variant: Option<String>,
+    /// Only the central repository counts these.
+    pub downloads: Option<u64>,
+    pub stars: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -92,6 +97,7 @@ pub const MAX_PACKAGES: usize = 3000;
 const MAX_SCREENSHOTS: usize = 20;
 const MAX_TITLE: usize = 120;
 const MAX_TEXT: usize = 4000;
+const MAX_VARIANT: usize = 24;
 
 /// Parse one page of a repository index fetched from `base_url`.
 pub fn parse_index(bytes: &[u8], base_url: &str) -> Result<RepoIndex, ParseError> {
@@ -174,6 +180,7 @@ fn parse_package(item: &Value, base: &str, warnings: &mut Vec<String>) -> Result
         .get("requirements")
         .and_then(Value::as_object)
         .and_then(|r| str_field(r, "webosRelease"));
+    let stat = |key: &str| o.get("stats")?.get(key)?.as_u64();
 
     Ok(Package {
         title,
@@ -188,6 +195,9 @@ fn parse_package(item: &Value, base: &str, warnings: &mut Vec<String>) -> Result
         webos_release,
         screenshots: parse_screenshots(o.get("screenshots"), base),
         category: str_field(o, "category").and_then(|c| Category::from_slug(&c)),
+        variant: short_field(o, "variant", MAX_VARIANT),
+        downloads: stat("downloads"),
+        stars: stat("stars"),
         id,
     })
 }
@@ -262,6 +272,9 @@ pub fn package_from_manifest(v: &Value, base: &str) -> Result<Package, String> {
         webos_release: None,
         screenshots: Vec::new(),
         category: str_field(o, "category").and_then(|c| Category::from_slug(&c)),
+        variant: None,
+        downloads: None,
+        stars: None,
         manifest: Some(manifest),
     })
 }

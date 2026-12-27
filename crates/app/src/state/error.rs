@@ -9,6 +9,8 @@ pub(super) fn error_kind(raw: &str) -> Option<&'static str> {
         Some("err.hash")
     } else if has(&["enospc", "no space"]) {
         Some("err.space")
+    } else if has(&["has several builds"]) {
+        Some("err.variant")
     } else if has(&[
         "enotfound",
         "eai_again",

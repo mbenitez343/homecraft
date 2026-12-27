@@ -95,6 +95,22 @@ const LAUNCH: &str = "luna://com.webos.applicationManager/launch";
 pub struct Hbc;
 
 impl Backend for Hbc {
+    fn space(&self) -> Option<(u64, u64)> {
+        let dir = std::ffi::CString::new(APPS_DIR).ok()?;
+        let mut s = MaybeUninit::<libc::statvfs>::uninit();
+        // SAFETY: `dir` ends in NUL, and the call fills `s` when it returns 0.
+        let s = unsafe {
+            if libc::statvfs(dir.as_ptr(), s.as_mut_ptr()) != 0 {
+                return None;
+            }
+            s.assume_init()
+        };
+        // The fields are of other sizes on other systems.
+        #[allow(clippy::unnecessary_cast)]
+        let bytes = |blocks| blocks as u64 * s.f_frsize as u64;
+        Some((bytes(s.f_bavail), bytes(s.f_blocks)))
+    }
+
     fn installed(&self) -> HashMap<String, String> {
         let Ok(dir) = std::fs::read_dir(APPS_DIR) else {
             return HashMap::new();

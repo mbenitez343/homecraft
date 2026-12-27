@@ -68,7 +68,10 @@ impl App {
                 None
             }
             HeaderButton::Check => (!self.checking).then_some(Action::CheckUpdates),
-            HeaderButton::Sort => Some(Action::SetInstalledFirst(!self.view.installed_first)),
+            HeaderButton::Sort => {
+                self.open_sort();
+                None
+            }
         }
     }
 
@@ -77,10 +80,11 @@ impl App {
         self.pending().get(k).map(|e| e.package.id.as_str())
     }
 
-    /// Homecraft first: it is the update that matters most.
+    /// By name whatever the order of the app list, but Homecraft first: it is
+    /// the update that matters most.
     fn pending(&self) -> Vec<&Entry> {
         let mut v = self.catalog.list(Filter::Updates, "");
-        v.sort_by_key(|e| e.package.id != self.own_id);
+        v.sort_by_cached_key(|e| (e.package.id != self.own_id, e.package.title.to_lowercase()));
         v
     }
 
@@ -107,20 +111,35 @@ impl App {
     }
 
     fn update_selected(&mut self) -> Option<Action> {
-        let idle: Vec<String> = self
-            .pending()
-            .iter()
-            .filter(|e| !self.ops.contains_key(&e.package.id))
-            .map(|e| e.package.id.clone())
-            .collect();
-        match self.updates.index {
-            0 if !idle.is_empty() => Some(Action::UpdateAll(idle)),
-            0 => None,
-            i => {
-                let id = self.pending().get(i - 1)?.package.id.clone();
-                (!self.ops.contains_key(&id)).then_some(Action::Install(id))
+        let idle = |e: &&Entry| !self.ops.contains_key(&e.package.id);
+        let id = |e: &Entry| e.package.id.clone();
+        let pending = self.pending();
+        let ask = match self.updates.index {
+            0 => {
+                let (ask, known): (Vec<&Entry>, Vec<&Entry>) = pending
+                    .into_iter()
+                    .filter(idle)
+                    .partition(|e| e.variant_unknown);
+                if !known.is_empty() {
+                    return Some(Action::UpdateAll(known.into_iter().map(id).collect()));
+                }
+                id(ask.first()?)
             }
+            i => {
+                let e = pending.get(i - 1).copied().filter(idle)?;
+                if !e.variant_unknown {
+                    return Some(Action::Install(id(e)));
+                }
+                id(e)
+            }
+        };
+        // Which build it is has to be said first, on its page.
+        self.close_updates();
+        self.show_detail(&ask);
+        if let Some(repo) = self.entry(&ask).map(|e| e.repo.clone()) {
+            self.ask_variant(&ask, repo);
         }
+        None
     }
 
     /// Right-aligned, on the title's line; hidden on the settings page.
@@ -141,15 +160,15 @@ impl App {
                 HeaderButton::Updates(n) => s.fmt("header.updates", &[("n", &n.to_string())]),
                 HeaderButton::Check if self.checking => s.get("header.checking").to_owned(),
                 HeaderButton::Check => s.get("header.check").to_owned(),
-                HeaderButton::Sort if self.view.installed_first => {
-                    s.get("header.sort_installed").to_owned()
-                }
-                HeaderButton::Sort => s.get("header.sort_name").to_owned(),
+                HeaderButton::Sort => self.sort_label(),
             };
             // Large enough to read from the sofa.
             let w = fonts.measure(&label, 22.0, Weight::Semibold) + 60.0;
             let r = Rect::new(right - w, 46.0, w, 62.0);
             right -= w + 16.0;
+            if *b == HeaderButton::Sort {
+                self.sort.under = r;
+            }
             let focused = self.focus == Focus::Header && i == self.header_index;
             let primary = matches!(b, HeaderButton::Updates(_));
             let (bg, fg) = self.pal.button(focused, primary);

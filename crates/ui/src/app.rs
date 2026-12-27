@@ -15,6 +15,7 @@ mod detail;
 mod grid;
 mod settings;
 mod sidebar;
+mod sort;
 mod updates;
 mod widgets;
 
@@ -24,6 +25,7 @@ use detail::VersionList;
 pub use homecraft_core::config::SourceKey;
 use settings::SettingsPage;
 pub use settings::{SettingsView, SourceState, SourceView};
+use sort::SortPanel;
 use updates::UpdatesPanel;
 pub use widgets::{category_key, host, strip_markup};
 
@@ -32,7 +34,9 @@ use crate::i18n::Strings;
 use crate::text::{Fonts, Weight};
 use crate::theme::{self, Look, Palette};
 use homecraft_core::catalog::{Catalog, Entry, Filter, HOMEBREW_CHANNEL};
-use std::collections::HashMap;
+use homecraft_core::order::Order;
+use homecraft_core::repo::Screenshot;
+use std::collections::{HashMap, HashSet};
 
 pub const W: f32 = 1920.0;
 pub const H: f32 = 1080.0;
@@ -67,6 +71,9 @@ pub enum Action {
     Launch(String),
     /// Install this app from that source (repo URL) instead of the usual one.
     InstallFrom(String, String),
+    /// Install one of the builds a source has (app id, repo URL, the variant's
+    /// name).
+    InstallVariant(String, String, String),
     AddSource(String),
     ToggleSource(SourceKey),
     RemoveSource(SourceKey),
@@ -74,8 +81,8 @@ pub enum Action {
     SetLanguage(Option<String>),
     /// A `theme::THEMES` id.
     SetTheme(String),
-    /// The list order: by name, or updates and installed apps first.
-    SetInstalledFirst(bool),
+    /// The list order, and whether it goes the other way round.
+    SetOrder(Order, bool),
     /// Pin an app to the top of every list, or unpin it.
     TogglePin(String),
     SetAutoUpdate(bool),
@@ -111,10 +118,21 @@ const EXIT_WINDOW: f32 = 3.0;
 pub trait Icons {
     /// The image atlas slot holding the icon. Asks for it when missing.
     fn slot(&mut self, url: &str) -> Option<usize>;
-    /// Ask for `url` as the one big picture; true once the picture texture holds it.
-    fn picture(&mut self, _url: &str) -> bool {
-        false
+    /// Ask for `url` as the one big picture. With `vet`, one that is too small
+    /// for a screenshot, or not wide, counts as failed.
+    fn picture(&mut self, _url: &str, _vet: bool) -> Picture {
+        Picture::Loading
     }
+    /// Have `url` ready for when it is asked for as the picture.
+    fn preload(&mut self, _url: &str, _vet: bool) {}
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Picture {
+    Loading,
+    /// The picture texture holds it.
+    Ready,
+    Failed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -124,6 +142,8 @@ enum Focus {
     Grid,
     /// The buttons top right of the app list: updates, check for updates.
     Header,
+    /// The list orders, under their button.
+    Sort,
     /// The list of pending updates, over the grid.
     Updates,
     Detail,
@@ -167,6 +187,10 @@ pub struct App {
     pub strings: Strings,
     /// Shown under the page title: loading state, sources that failed.
     pub status: Option<String>,
+    /// Bytes free for apps, and how many there are in all, when known.
+    pub space: Option<(u64, u64)>,
+    /// Release dates are being read, for the order by date.
+    pub reading_dates: bool,
     /// Corner badge, e.g. "Preview" on the desktop build.
     pub badge: Option<String>,
     /// Shown in the About section.
@@ -215,6 +239,7 @@ pub struct App {
     /// Focused button of the header.
     header_index: usize,
     updates: UpdatesPanel,
+    sort: SortPanel,
     add: AddPanel,
     /// A reload is running.
     checking: bool,
@@ -224,8 +249,22 @@ pub struct App {
     release_dates: HashMap<(String, String), String>,
     /// When Back was last pressed at the top level, to leave on a second press.
     exit_armed: Option<f32>,
-    /// Which of the open app's screenshots is shown; they take turns.
+    /// Which of the open app's screenshots is shown. They take turns until
+    /// somebody changes them by hand.
     shot: usize,
+    shot_by_hand: bool,
+    /// The keys are for the screenshots and not for the buttons.
+    on_shot: bool,
+    /// Since when the picture on screen is this one, by URL. None from the
+    /// moment a page opens until its first one is there.
+    shot_ready: Option<(String, f32)>,
+    /// The first one fades in.
+    shot_fade: Ease,
+    /// Pictures from the README of apps whose source has no screenshots.
+    readme_shots: HashMap<String, Vec<Screenshot>>,
+    /// Screenshots, by URL, that loaded, and those that cannot be shown.
+    shots_seen: HashSet<String>,
+    shots_failed: HashSet<String>,
     /// The release list over the open detail, while picking an older version.
     versions: Option<VersionList>,
     /// "Uninstall?" is being asked, in place of the open detail's buttons.
@@ -247,6 +286,8 @@ enum Hit {
     Row(usize),
     Card(usize),
     Button(usize),
+    /// A side of the screenshot: the one before it, or the one after.
+    Shot(isize),
     /// A row of the release list.
     Version(usize),
     Backdrop,
@@ -254,6 +295,7 @@ enum Hit {
     Remove(usize),
     Header(usize),
     Update(usize),
+    Sort(usize),
     AddButton(usize),
     /// Inside a panel but on nothing: must not count as the backdrop.
     Panel,
@@ -280,6 +322,8 @@ impl App {
             bars: HashMap::new(),
             toast: None,
             status: None,
+            space: None,
+            reading_dates: false,
             badge: None,
             hits: Vec::new(),
             now: 0.0,
@@ -291,14 +335,22 @@ impl App {
             view: SettingsView::default(),
             header_index: 0,
             updates: UpdatesPanel::default(),
+            sort: SortPanel::default(),
             add: AddPanel::default(),
             checking: false,
             checked_at: None,
             release_dates: HashMap::new(),
             release_notes: HashMap::new(),
             shot: 0,
+            shot_by_hand: false,
+            on_shot: false,
+            shot_ready: None,
+            shot_fade: Ease::default(),
             exit_armed: None,
             versions: None,
+            readme_shots: HashMap::new(),
+            shots_seen: HashSet::new(),
+            shots_failed: HashSet::new(),
             confirming: false,
             errors: HashMap::new(),
             follow: true,
@@ -315,7 +367,10 @@ impl App {
             .visible()
             .get(self.grid_index)
             .map(|e| e.package.id.clone());
+        let row = self.version_row();
         self.catalog = catalog;
+        self.sort_entries();
+        self.keep_version_row(row);
         let rows = self.rows();
         self.sidebar_index = rows
             .iter()
@@ -366,6 +421,10 @@ impl App {
             Some(e) => self.errors.insert(id.to_owned(), e),
             None => self.errors.remove(id),
         };
+    }
+
+    pub fn error_of(&self, id: &str) -> Option<&str> {
+        self.errors.get(id).map(String::as_str)
     }
 
     pub fn update_count(&self) -> usize {
@@ -430,16 +489,51 @@ impl App {
         was
     }
 
+    fn sort_entries(&mut self) {
+        let dates = &self.release_dates;
+        self.catalog.sort(self.view.order, self.view.reversed, |e| {
+            release_date(dates, e)
+        });
+    }
+
+    /// Sort again, after the order or a date changed. What had the focus keeps
+    /// it, except the first app: the list is then at its start and stays there.
+    fn sort_catalog(&mut self) {
+        let focused = self
+            .visible()
+            .get(self.grid_index)
+            .map(|e| e.package.id.clone());
+        self.sort_entries();
+        if self.grid_index > 0 {
+            self.grid_index = focused
+                .and_then(|id| self.visible().iter().position(|e| e.package.id == id))
+                .unwrap_or(0);
+        }
+    }
+
+    pub fn order(&self) -> Order {
+        self.view.order
+    }
+
+    pub fn has_date(&self, id: &str, version: &str) -> bool {
+        self.release_dates
+            .contains_key(&(id.to_owned(), version.to_owned()))
+    }
+
+    /// Release dates (`YYYY-MM-DD`) by app id and version.
+    pub fn add_release_dates(&mut self, dates: Vec<((String, String), String)>) {
+        self.release_dates.extend(dates);
+        if self.view.order == Order::Date {
+            self.sort_catalog();
+        }
+    }
+
     fn visible(&self) -> Vec<&Entry> {
         let mut list = if self.query.trim().is_empty() {
             self.catalog.list(self.filter, "")
         } else {
             self.catalog.list(Filter::All, &self.query)
         };
-        if self.view.installed_first {
-            // Stable: within each group the order stays by name.
-            list.sort_by_key(|e| (!e.has_update(), e.installed.is_none()));
-        }
         // Pinned apps first, in the order they were pinned.
         let pinned = &self.view.pinned;
         list.sort_by_key(|e| {
@@ -526,6 +620,13 @@ impl App {
             self.leave_fields();
             self.versions = None;
             self.confirming = false;
+            // What did not load may load now.
+            self.shots_failed.clear();
+            self.shot = 0;
+            self.shot_by_hand = false;
+            self.on_shot = false;
+            self.shot_ready = None;
+            self.shot_fade = Ease::default();
             self.detail = Some(id.to_owned());
             self.focus = Focus::Detail;
             self.button = 0;
@@ -537,9 +638,9 @@ impl App {
     pub fn set_versions(&mut self, id: &str, list: Result<Vec<(String, String)>, String>) {
         if let Some(v) = &mut self.versions
             && v.id == id
+            && v.asking.is_none()
         {
             v.items = Some(list);
-            v.index = 0;
         }
     }
 
@@ -552,8 +653,36 @@ impl App {
         }
     }
 
+    /// The pictures of `id`'s README (their addresses), to show as screenshots.
+    pub fn set_readme_pictures(&mut self, id: &str, urls: Vec<String>) {
+        let shots = urls
+            .into_iter()
+            .map(|url| Screenshot { url, caption: None });
+        self.readme_shots.insert(id.to_owned(), shots.collect());
+    }
+
+    /// The screenshots of `e` that can be shown, and whether they are the
+    /// README's: those may turn out to be anything.
+    pub fn shots(&self, e: &Entry) -> (Vec<Screenshot>, bool) {
+        let own = &e.package.screenshots;
+        let readme = self.readme_shots.get(&e.package.id);
+        let shots = if own.is_empty() {
+            readme.map_or(&[][..], Vec::as_slice)
+        } else {
+            own
+        };
+        let shots = shots
+            .iter()
+            .filter(|s| !self.shots_failed.contains(&s.url))
+            .cloned()
+            .collect();
+        (shots, own.is_empty())
+    }
+
     /// Put the cursor in the search field, wherever the focus was.
     pub fn start_search(&mut self) {
+        self.sort.t.to = 0.0;
+        self.updates.t.to = 0.0;
         let rows = self.rows();
         self.select_row(0, &rows);
         self.editing = true;
@@ -645,6 +774,7 @@ impl App {
             Focus::Detail => self.detail_key(key),
             Focus::Header => self.header_key(key),
             Focus::Updates => self.updates_key(key),
+            Focus::Sort => self.sort_key(key),
             Focus::Add => self.add_key(key),
             Focus::Search => self.search_key(key),
             Focus::Sidebar => self.sidebar_key(key),
@@ -785,8 +915,12 @@ impl App {
                 self.grid_index = i;
                 self.focus = Focus::Grid;
             }
-            Some(Hit::Button(i)) => self.button = i,
+            Some(Hit::Button(i)) => {
+                self.on_shot = false;
+                self.button = i;
+            }
             Some(Hit::Version(i)) => self.pick_version(i),
+            Some(Hit::Sort(i)) => self.sort.index = i,
             _ => {}
         }
     }
@@ -818,7 +952,12 @@ impl App {
                 self.open_detail();
                 None
             }
+            Hit::Shot(step) => {
+                self.change_shot(step);
+                None
+            }
             Hit::Button(i) => {
+                self.on_shot = false;
                 self.button = i;
                 self.detail_key(Key::Ok)
             }
@@ -828,6 +967,10 @@ impl App {
             }
             Hit::Backdrop if self.focus == Focus::Add => {
                 self.add_backdrop();
+                None
+            }
+            Hit::Backdrop if self.focus == Focus::Sort => {
+                self.close_sort();
                 None
             }
             Hit::Backdrop if self.focus == Focus::Updates => {
@@ -844,6 +987,7 @@ impl App {
                 self.press_header()
             }
             Hit::Update(i) => self.updates_click(i),
+            Hit::Sort(i) => self.sort_click(i),
             Hit::AddButton(i) => self.add_click(i),
         }
     }
@@ -856,7 +1000,7 @@ impl App {
         }
         self.wake();
         self.follow = false;
-        if matches!(self.focus, Focus::Updates | Focus::Detail) {
+        if matches!(self.focus, Focus::Updates | Focus::Detail | Focus::Sort) {
             // Lists the focus scrolls: one step per whole notch.
             if dy.signum() != self.wheel_rest.signum() {
                 self.wheel_rest = 0.0;
@@ -864,6 +1008,12 @@ impl App {
             self.wheel_rest += dy;
             let steps = self.wheel_rest.trunc();
             self.wheel_rest -= steps;
+            if self.focus == Focus::Detail && self.versions.is_none() {
+                if steps != 0.0 {
+                    self.change_shot(-steps.signum() as isize);
+                }
+                return;
+            }
             let key = if steps > 0.0 { Key::Up } else { Key::Down };
             for _ in 0..(steps.abs() as usize).min(10) {
                 self.key(key);
@@ -910,8 +1060,10 @@ impl App {
         moving |= self.settings.scroll.step(dt, 14.0);
         moving |= self.dim.step(dt, 1.5);
         moving |= self.updates.t.step(dt, 16.0);
+        moving |= self.sort.t.step(dt, 16.0);
         moving |= self.updates.scroll.step(dt, 14.0);
         moving |= self.add.t.step(dt, 16.0);
+        moving |= self.shot_fade.step(dt, 8.0);
         if self.detail_t.step(dt, 16.0) {
             moving = true;
         } else if self.detail_t.v == 0.0
@@ -929,18 +1081,12 @@ impl App {
             self.ring = Some(if d < 0.3 { self.ring_to } else { next });
             moving |= d >= 0.3;
         }
-        // The open app's screenshots take turns, five seconds each.
-        let shots = self
-            .detail
-            .as_ref()
-            .and_then(|id| self.catalog.get(id))
-            .map_or(0, |e| e.package.screenshots.len());
-        if shots > 0 {
-            let want = (self.now / 5.0) as usize % shots;
-            if want != self.shot {
-                self.shot = want;
-                moving = true;
-            }
+        // The open app's screenshots take turns, five seconds each once loaded.
+        let due = matches!(&self.shot_ready, Some((_, t)) if self.now - t > 5.0);
+        if due && !self.shot_by_hand && self.open_shots() > 1 {
+            self.shot += 1;
+            self.shot_ready = self.shot_ready.take().map(|(url, _)| (url, f32::MAX));
+            moving = true;
         }
         if let Some((_, t0)) = &self.toast {
             if self.now - t0 > 3.2 {
@@ -985,6 +1131,9 @@ impl App {
         if self.detail.is_some() {
             self.draw_detail(gfx, fonts, icons);
         }
+        if self.sort.t.v > 0.0 {
+            self.draw_sort(gfx, fonts);
+        }
         if self.updates.t.v > 0.0 {
             self.draw_updates(gfx, fonts, icons);
         }
@@ -1016,6 +1165,12 @@ impl App {
             );
         }
     }
+}
+
+/// `YYYY-MM-DD` of the version `e` offers, when it is known.
+fn release_date<'a>(dates: &'a HashMap<(String, String), String>, e: &Entry) -> Option<&'a str> {
+    let key = (e.package.id.clone(), e.available_version()?.to_owned());
+    dates.get(&key).map(String::as_str)
 }
 
 #[cfg(test)]

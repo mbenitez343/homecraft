@@ -11,9 +11,10 @@ use crate::backend::{Backend, Event};
 use crate::http::{FetchError, Http};
 use crate::repos::{self, FeedState, Fetched, Loaded};
 use crate::self_update;
-use homecraft_core::catalog::{Catalog, Follows, HOMEBREW_CHANNEL};
+use homecraft_core::catalog::{Catalog, Follows, HOMEBREW_CHANNEL, Picked};
 use homecraft_core::category::CategoryMap;
 use homecraft_core::config::{self, Config, ConfigStore, Origin, Settings, SourceKey};
+use homecraft_core::order::Order;
 use homecraft_core::source::{self, Kind};
 use homecraft_ui::app::{Action, App, SettingsView, SourceState, SourceView, host};
 use homecraft_ui::i18n::Strings;
@@ -168,17 +169,31 @@ impl State {
     }
 
     fn rebuild(&mut self) {
+        let installed = self.backend.installed();
+        // Uninstalled somewhere else: what comes back may be another build. An
+        // empty list is one that could not be read.
+        let before = self.config.variants.len();
+        if !installed.is_empty() {
+            self.config
+                .variants
+                .retain(|id, _| installed.contains_key(id));
+        }
+        if self.config.variants.len() != before {
+            self.save();
+        }
         let recorded = self.config.installed_from.clone().into_iter().collect();
         let own = self_update::feed();
         let mut catalog = Catalog::build_with_own(
             self.repos.iter().map(|f| (f.url.as_str(), &f.index)),
             &self.categories,
-            &self.backend.installed(),
+            &installed,
             &recorded,
+            &self.config.variants,
             own.as_ref().map(|f| (self_update::APP_ID, f.url.as_str())),
         );
         catalog.hold(&self.config.settings.held);
         self.app.set_catalog(catalog);
+        self.app.space = self.backend.space();
     }
 
     /// An app installed before Homecraft whose version one source offers right
@@ -186,7 +201,8 @@ impl State {
     /// publishes a newer version, nothing would say which one it was.
     fn record_sources(&mut self) {
         let known = &mut self.config.installed_from;
-        let before = known.len();
+        let variants = &mut self.config.variants;
+        let before = (known.len(), variants.len());
         for e in self.app.catalog().entries() {
             if e.installed.is_some()
                 && e.installed.as_deref() == e.available_version()
@@ -196,8 +212,16 @@ impl State {
             {
                 known.insert(e.package.id.clone(), e.repo.clone());
             }
+            // Which of its variants it is cannot be told. That there were
+            // several is worth knowing if one day only one is left.
+            if e.installed.is_some() && e.variant_unknown {
+                variants.entry(e.package.id.clone()).or_insert(Picked {
+                    name: None,
+                    version: String::new(),
+                });
+            }
         }
-        if known.len() != before {
+        if (known.len(), variants.len()) != before {
             self.save();
         }
     }
@@ -277,6 +301,7 @@ impl State {
             self.record_sources();
         }
         self.refresh_sources();
+        self.ask_dates(!preliminary);
         if !preliminary {
             self.checked();
         }
@@ -314,7 +339,7 @@ impl State {
             .filter(|(id, _)| {
                 self.app
                     .entry(id)
-                    .is_some_and(|e| e.follows == Follows::Source)
+                    .is_some_and(|e| e.follows == Follows::Source && !e.variant_unknown)
             })
             .filter(|key| self.auto_tried.insert(key.clone()))
             .map(|(id, _)| id)
@@ -421,7 +446,12 @@ impl State {
             oled: s.oled,
             language: s.language.clone(),
             theme: s.theme.clone(),
-            installed_first: s.sort.as_deref() == Some("installed"),
+            order: s
+                .sort
+                .as_deref()
+                .and_then(Order::from_slug)
+                .unwrap_or_default(),
+            reversed: s.sort_reversed,
             pinned: s.pinned.clone(),
             auto_update: s.auto_update,
         });
@@ -442,11 +472,37 @@ impl State {
         match action {
             // From the source the catalog chose: the one it was installed from.
             Action::Install(id) => {
-                if let Some(repo) = self.app.entry(&id).map(|e| e.repo.clone()) {
-                    self.enqueue(Job::Install { id, repo });
+                // The screens ask which variant it is before they get here.
+                if let Some(e) = self.app.entry(&id).filter(|e| !e.variant_unknown) {
+                    let (repo, build) = (e.repo.clone(), e.build.clone());
+                    self.enqueue(Job::Install {
+                        id,
+                        repo,
+                        build,
+                        picked: false,
+                    });
                 }
             }
-            Action::InstallFrom(id, repo) => self.enqueue(Job::Install { id, repo }),
+            Action::InstallFrom(id, repo) => {
+                // With several, the screen asks which one instead.
+                match self.manifest_from(&id, &repo, None) {
+                    Some(b) => self.enqueue(Job::Install {
+                        id,
+                        repo,
+                        build: b.name,
+                        picked: false,
+                    }),
+                    None => self.not_offered(&id),
+                }
+            }
+            Action::InstallVariant(id, repo, build) => {
+                self.enqueue(Job::Install {
+                    id,
+                    repo,
+                    build,
+                    picked: true,
+                });
+            }
             // No button offers it either, but this one must not slip through.
             Action::Uninstall(id) if self.app.is_protected(&id) => {}
             Action::Uninstall(id) => self.enqueue(Job::Uninstall { id }),
@@ -509,8 +565,12 @@ impl State {
                     None => s.pinned.push(id),
                 });
             }
-            Action::SetInstalledFirst(on) => {
-                self.change_settings(|s| s.sort = on.then(|| "installed".to_owned()));
+            Action::SetOrder(order, reversed) => {
+                self.change_settings(|s| {
+                    s.sort = (order != Order::Name).then(|| order.slug().to_owned());
+                    s.sort_reversed = reversed;
+                });
+                self.ask_dates(self.have_live);
             }
             Action::SetTheme(id) => {
                 self.change_settings(|s| s.theme = Some(id));
@@ -565,11 +625,27 @@ mod tests {
     struct Recorder(Arc<Mutex<Vec<String>>>, HashMap<String, String>);
 
     impl Backend for Recorder {
+        /// What it started with, and what the test has said since: `have a 1.1`,
+        /// `gone a`.
         fn installed(&self) -> HashMap<String, String> {
-            self.1.clone()
+            let mut map = self.1.clone();
+            for call in self.0.lock().unwrap().iter() {
+                match *call.split(' ').collect::<Vec<_>>() {
+                    ["have", id, v] => map.insert(id.into(), v.into()),
+                    ["gone", id] => map.remove(id),
+                    _ => None,
+                };
+            }
+            map
         }
-        fn install(&self, id: &str, _: &str, _: &str, _: &str, _: Sender<Event>) {
-            self.0.lock().unwrap().push(format!("install {id}"));
+        fn space(&self) -> Option<(u64, u64)> {
+            Some((5, 9))
+        }
+        fn install(&self, id: &str, _: &str, url: &str, _: &str, _: Sender<Event>) {
+            // The builds of one app differ in their file.
+            let file = url.rsplit('/').next().filter(|f| *f != "a.ipk");
+            let file = file.map_or(String::new(), |f| format!(" {f}"));
+            self.0.lock().unwrap().push(format!("install {id}{file}"));
         }
         fn uninstall(&self, id: &str, _: Sender<Event>) {
             self.0.lock().unwrap().push(format!("uninstall {id}"));
@@ -670,12 +746,14 @@ mod tests {
     fn an_older_version_waits_its_turn_and_is_held() {
         let (mut st, calls) = state(Config::default());
         offer(&mut st, "a", "2.0");
-        let mut manifest = st.manifest_from("a", REPO).unwrap();
+        let mut manifest = st.manifest_from("a", REPO, None).unwrap().manifest;
         manifest.version = "1.0".into();
         st.act(Action::Uninstall("b".into()));
         st.enqueue(Job::InstallOlder {
             id: "a".into(),
-            manifest,
+            manifest: Box::new(manifest),
+            repo: REPO.into(),
+            variant: None,
         });
         assert_eq!(*calls.lock().unwrap(), ["uninstall b"]);
         finish(&mut st, "b", Step::Uninstall);
@@ -694,6 +772,389 @@ mod tests {
         let mut c = Config::default();
         c.settings.auto_update = true;
         c
+    }
+
+    /// Sources with builds of "a": (URL, [(name, version)]). The file of each
+    /// is its name in small letters.
+    fn builds(st: &mut State, sources: &[(&str, &[(&str, &str)])]) {
+        let repos = sources.iter().map(|(url, builds)| {
+            let package = |(name, version): &(&str, &str)| {
+                let file = name.to_lowercase().replace(' ', "");
+                format!(
+                    r#"{{"id":"a","title":"App ({name})","manifest":{{"id":"a","version":"{version}",
+                    "ipkUrl":"{file}.ipk","ipkHash":{{"sha256":"{}"}}}}}}"#,
+                    "a".repeat(64)
+                )
+            };
+            let packages: Vec<String> = builds.iter().map(package).collect();
+            let json = format!(r#"{{"packages":[{}]}}"#, packages.join(","));
+            Fetched {
+                url: (*url).to_owned(),
+                index: parse_index(json.as_bytes(), url).unwrap(),
+            }
+        });
+        st.loaded(Loaded {
+            repos: repos.collect(),
+            status: Vec::new(),
+            generation: st.generation,
+            preliminary: false,
+            rate_limited: false,
+        });
+    }
+
+    fn both(st: &mut State, version: &str) {
+        builds(st, &[(REPO, &[("FHD", version), ("4K", version)])]);
+    }
+
+    fn installs(calls: &Calls) -> Vec<String> {
+        let calls = calls.lock().unwrap();
+        let installs = calls.iter().filter(|c| c.starts_with("install"));
+        installs.cloned().collect()
+    }
+
+    /// "a" 1.0, installed from Homecraft as its 4K build, updating by itself.
+    fn with_4k() -> (State, Calls) {
+        let (mut st, calls) = state_with(auto(), &[("a", "1.0")]);
+        both(&mut st, "1.0");
+        st.act(Action::InstallVariant("a".into(), REPO.into(), "4K".into()));
+        finish(&mut st, "a", Step::Install);
+        calls.lock().unwrap().clear();
+        (st, calls)
+    }
+
+    #[test]
+    fn updates_bring_the_variant_that_was_installed() {
+        let (mut st, calls) = with_4k();
+        assert!(!st.app.entry("a").unwrap().variant_unknown);
+        both(&mut st, "1.1");
+        assert_eq!(installs(&calls), ["install a 4k.ipk"]);
+        finish(&mut st, "a", Step::Install);
+        // Uninstalled, it is forgotten.
+        st.act(Action::Uninstall("a".into()));
+        finish(&mut st, "a", Step::Uninstall);
+        assert!(st.config.variants.is_empty());
+    }
+
+    #[test]
+    fn a_variant_nobody_named_is_never_guessed() {
+        let (mut st, calls) = state_with(auto(), &[("a", "1.0")]);
+        both(&mut st, "1.0");
+        let e = st.app.entry("a").unwrap();
+        assert_eq!(e.package.title, "App");
+        assert!(e.variant_unknown);
+        // Only one still has its version: that does not make it that one.
+        builds(&mut st, &[(REPO, &[("FHD", "1.1"), ("4K", "1.0")])]);
+        assert!(st.app.entry("a").unwrap().variant_unknown);
+        both(&mut st, "1.1");
+        assert_eq!(st.app.update_count(), 1, "offered");
+        st.act(Action::UpdateAll(vec!["a".into()]));
+        // Nor does being the only one left.
+        builds(&mut st, &[(REPO, &[("FHD", "1.2")])]);
+        assert!(st.app.entry("a").unwrap().variant_unknown);
+        assert_eq!(installs(&calls), [""; 0]);
+        // Taking the one there is settles it.
+        st.act(Action::InstallVariant(
+            "a".into(),
+            REPO.into(),
+            "FHD".into(),
+        ));
+        finish(&mut st, "a", Step::Install);
+        assert!(!st.app.entry("a").unwrap().variant_unknown);
+    }
+
+    #[test]
+    fn a_source_that_adds_a_build_has_to_ask() {
+        let (mut st, calls) = state_with(auto(), &[("a", "1.0")]);
+        builds(&mut st, &[(REPO, &[("FHD", "1.0")])]);
+        assert!(!st.app.entry("a").unwrap().variant_unknown);
+        builds(&mut st, &[(REPO, &[("FHD", "1.1"), ("4K", "1.0")])]);
+        both(&mut st, "1.1");
+        assert_eq!(installs(&calls), [""; 0]);
+    }
+
+    #[test]
+    fn a_variant_that_goes_away_is_not_replaced_by_another() {
+        let (mut st, calls) = with_4k();
+        builds(&mut st, &[(REPO, &[("FHD", "1.1")])]);
+        let e = st.app.entry("a").unwrap();
+        assert!(e.variant_unknown && e.variants.len() == 1);
+        assert_eq!(installs(&calls), [""; 0]);
+        // It was a hiccup: the one it had is back.
+        both(&mut st, "1.1");
+        assert_eq!(installs(&calls), ["install a 4k.ipk"]);
+    }
+
+    #[test]
+    fn a_variant_changed_outside_homecraft_is_not_known_any_more() {
+        let (mut st, calls) = with_4k();
+        calls.lock().unwrap().push("have a 1.1".into());
+        both(&mut st, "1.2");
+        assert!(st.app.entry("a").unwrap().variant_unknown);
+
+        let (mut st, calls2) = with_4k();
+        calls2.lock().unwrap().push("have b 1".into());
+        calls2.lock().unwrap().push("gone a".into());
+        both(&mut st, "1.1");
+        assert!(st.config.variants.is_empty());
+        calls2.lock().unwrap().push("have a 1.0".into());
+        both(&mut st, "1.1");
+        assert!(st.app.entry("a").unwrap().variant_unknown);
+        assert!(installs(&calls).is_empty() && installs(&calls2).is_empty());
+    }
+
+    #[test]
+    fn a_queued_install_does_not_settle_for_another_variant() {
+        for picked in [
+            Action::InstallVariant("a".into(), REPO.into(), "4K".into()),
+            Action::InstallFrom("a".into(), REPO.into()),
+        ] {
+            let (mut st, calls) = state(Config::default());
+            both(&mut st, "1.0");
+            st.act(Action::Uninstall("x".into()));
+            st.act(picked);
+            builds(&mut st, &[(REPO, &[("FHD", "1.0"), ("4K HDR", "1.0")])]);
+            finish(&mut st, "x", Step::Uninstall);
+            assert_eq!(*calls.lock().unwrap(), ["uninstall x"]);
+            assert!(st.config.variants.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_variant_keeps_its_name_while_it_is_the_only_one() {
+        let (mut st, calls) = with_4k();
+        // Only 4K for a while, and it updates.
+        builds(&mut st, &[(REPO, &[("4K", "1.1")])]);
+        assert_eq!(installs(&calls), ["install a 4k.ipk"]);
+        calls.lock().unwrap().push("have a 1.1".into());
+        finish(&mut st, "a", Step::Install);
+        // Then only the other one: not the same thing.
+        builds(&mut st, &[(REPO, &[("FHD", "1.2")])]);
+        assert!(st.app.entry("a").unwrap().variant_unknown);
+        assert_eq!(installs(&calls).len(), 1);
+        // And with both back there is nothing to ask.
+        both(&mut st, "1.2");
+        assert_eq!(installs(&calls), ["install a 4k.ipk"; 2]);
+    }
+
+    #[test]
+    fn a_picked_variant_is_remembered_even_if_the_others_go_away() {
+        let (mut st, calls) = state_with(auto(), &[("a", "1.0")]);
+        both(&mut st, "1.1");
+        st.act(Action::Uninstall("x".into()));
+        st.act(Action::InstallVariant("a".into(), REPO.into(), "4K".into()));
+        builds(&mut st, &[(REPO, &[("4K", "1.1")])]);
+        finish(&mut st, "x", Step::Uninstall);
+        calls.lock().unwrap().push("have a 1.1".into());
+        finish(&mut st, "a", Step::Install);
+        builds(&mut st, &[(REPO, &[("FHD", "1.2")])]);
+        assert_eq!(installs(&calls), ["install a 4k.ipk"]);
+    }
+
+    #[test]
+    fn an_older_version_is_looked_for_as_the_build_there_is() {
+        // Installed, and nobody has said which one.
+        let (mut st, _) = state_with(Config::default(), &[("a", "1.0")]);
+        both(&mut st, "1.1");
+        let b = st.builds_of("a").unwrap();
+        assert_eq!((b.wanted, b.names.len()), (None, 2));
+        // Known, and the only one its source has now: its releases may have more.
+        let (mut st, _) = with_4k();
+        builds(&mut st, &[(REPO, &[("4K", "1.0")])]);
+        let b = st.builds_of("a").unwrap();
+        assert_eq!(b.wanted.as_deref(), Some("4K"));
+        assert_eq!(b.names, ["4K"]);
+        // An app like most.
+        let (mut st, _) = state(Config::default());
+        offer(&mut st, "a", "1.0");
+        assert!(st.builds_of("a").is_none());
+    }
+
+    #[test]
+    fn a_queued_update_is_of_the_only_build_there_was() {
+        let (mut st, calls) = state_with(Config::default(), &[("a", "1.0")]);
+        builds(&mut st, &[(REPO, &[("4K", "1.1")])]);
+        st.act(Action::Uninstall("x".into()));
+        st.act(Action::Install("a".into()));
+        builds(&mut st, &[(REPO, &[("FHD", "1.1")])]);
+        finish(&mut st, "x", Step::Uninstall);
+        assert!(installs(&calls).is_empty());
+    }
+
+    #[test]
+    fn a_list_of_installed_apps_that_cannot_be_read_forgets_nothing() {
+        let (mut st, calls) = with_4k();
+        calls.lock().unwrap().push("gone a".into());
+        both(&mut st, "1.0");
+        assert_eq!(st.config.variants["a"].name.as_deref(), Some("4K"));
+    }
+
+    #[test]
+    fn an_older_version_is_recorded_with_the_source_it_was_picked_from() {
+        let (mut st, _) = state(Config::default());
+        offer(&mut st, "a", "2.0");
+        let manifest = st.manifest_from("a", REPO, None).unwrap().manifest;
+        st.act(Action::Uninstall("x".into()));
+        st.enqueue(Job::InstallOlder {
+            id: "a".into(),
+            manifest: Box::new(manifest),
+            repo: REPO.into(),
+            variant: Some("4K".into()),
+        });
+        answer(&mut st, &[(FORK, "a", "9.0")]);
+        finish(&mut st, "x", Step::Uninstall);
+        finish(&mut st, "a", Step::Install);
+        assert_eq!(st.config.installed_from["a"], REPO);
+        assert_eq!(st.config.variants["a"].name.as_deref(), Some("4K"));
+    }
+
+    /// A state that finds `answers` (address, body) saved, and nothing else.
+    fn state_with_answers(name: &str, config: Config, answers: &[(String, String)]) -> State {
+        let dir = std::env::temp_dir().join(format!("homecraft-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut st, _) = state_with(config, &[]);
+        st.http = Http::offline(dir);
+        for (url, body) in answers {
+            st.http.save_for_test(url, body);
+        }
+        st
+    }
+
+    /// Let the workers answer until `done`.
+    fn wait(st: &mut State, done: impl Fn(&State) -> bool) {
+        for _ in 0..400 {
+            st.pump();
+            if done(st) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("it did not happen in two seconds");
+    }
+
+    const PROJECT: &str = "https://github.com/o/r";
+
+    fn feed(tags: &[(&str, &str)]) -> (String, String) {
+        let entries = tags.iter().map(|(tag, date)| {
+            format!(
+                r#"<entry><id>x</id><updated>{date}T10:00:00Z</updated>
+                <link rel="alternate" type="text/html" href="{PROJECT}/releases/tag/{tag}"/>
+                <title>{tag}</title><content type="html">n</content></entry>"#
+            )
+        });
+        let body = format!("<feed>{}</feed>", entries.collect::<String>());
+        (format!("{PROJECT}/releases.atom"), body)
+    }
+
+    #[test]
+    fn the_saved_order_by_date_finds_out_the_dates() {
+        let mut config = Config::default();
+        config.settings.sort = Some("date".into());
+        let answers = [feed(&[("v1.0", "2026-12-01")])];
+        let mut st = state_with_answers("dates", config, &answers);
+        assert_eq!(st.app.order(), Order::Date);
+        answer(&mut st, &[(REPO, "a", "1.0"), (PROJECT, "b", "1.0")]);
+        assert!(st.app.reading_dates);
+        assert_eq!(st.app.catalog().entries()[0].package.id, "a", "by name");
+        wait(&mut st, |st| !st.app.reading_dates);
+        assert!(st.app.has_date("b", "1.0"));
+        assert_eq!(st.app.catalog().entries()[0].package.id, "b", "by date");
+        assert_eq!(st.app.space, Some((5, 9)));
+
+        // Chosen later, it asks then.
+        let mut st = state_with_answers("dates2", Config::default(), &answers);
+        offer_from(&mut st, PROJECT);
+        assert!(!st.app.reading_dates);
+        st.act(Action::SetOrder(Order::Date, false));
+        wait(&mut st, |st| st.app.has_date("a", "1.0"));
+    }
+
+    fn offer_from(st: &mut State, source: &str) {
+        answer(st, &[(source, "a", "1.0")]);
+    }
+
+    #[test]
+    fn the_page_of_an_app_shows_the_pictures_of_its_readme() {
+        use homecraft_ui::app::Key;
+        let readme = "https://raw.githubusercontent.com/o/r/HEAD/README.md";
+        let answers = [(readme.to_owned(), "![](docs/one.png)".to_owned())];
+        let mut st = state_with_answers("readme", Config::default(), &answers);
+        offer_from(&mut st, PROJECT);
+        let shots = |st: &State| st.app.shots(st.app.entry("a").unwrap()).0.len();
+        st.pump();
+        assert_eq!(shots(&st), 0, "not before its page opens");
+        st.app.key(Key::Ok);
+        assert_eq!(st.app.detail_id(), Some("a"));
+        wait(&mut st, |st| shots(st) == 1);
+    }
+
+    /// Nothing says which of the files is which: with the builds left out of the
+    /// question, the first one would be installed.
+    #[test]
+    fn an_older_version_of_an_app_with_variants_is_told_by_its_file() {
+        let base = "/o/r/releases/download/v1.0";
+        let hash = "a".repeat(64);
+        let page = |files: &[&str]| {
+            let links = files
+                .iter()
+                .map(|f| format!(r#"<a href="{base}/{f}">sha256:{hash} "#));
+            let url = format!("{PROJECT}/releases/expanded_assets/v1.0");
+            vec![(url, links.collect::<String>())]
+        };
+        let manifest = serde_json::json!({"id": "a", "version": "1.0", "ipkUrl": "a.x_1.0_arm.ipk",
+            "ipkHash": {"sha256": hash}});
+        let mut answers = page(&["a.x_1.0_arm.ipk", "a.x_1.0_arm-4k.ipk", "a.manifest.json"]);
+        let url = format!("https://github.com{base}/a.manifest.json");
+        answers.push((url, manifest.to_string()));
+        let mut st = state_with_answers("older", Config::default(), &answers);
+        builds(&mut st, &[(PROJECT, &[("FHD", "2.0"), ("4K", "2.0")])]);
+        st.act(Action::InstallVersion("a".into(), "v1.0".into()));
+        wait(&mut st, |st| st.app.error_of("a").is_some());
+        assert!(st.app.error_of("a").unwrap().contains("several builds"));
+    }
+
+    #[test]
+    fn a_repo_cannot_make_the_tv_ask_around_the_house() {
+        let p = |url: &str| source::project(url).unwrap();
+        let home = p("http://192.0.2.5:3000/me/app");
+        assert!(!releases::may_ask(&home, REPO));
+        assert!(releases::may_ask(&home, "http://192.0.2.5:3000/me/app"));
+        assert!(releases::may_ask(&p(PROJECT), REPO));
+    }
+
+    #[test]
+    fn other_versions_are_the_ones_this_tv_can_install() {
+        use homecraft_ui::app::Key;
+        let page = |tag: &str, file: &str| {
+            let url = format!("{PROJECT}/releases/expanded_assets/{tag}");
+            let body = format!(
+                r#"<a href="/o/r/releases/download/{tag}/{file}"><a href="/o/r/archive/{tag}.zip">"#
+            );
+            (url, body)
+        };
+        let answers = [
+            feed(&[("v2.1", "2026-12-02"), ("v2.0", "2026-12-01")]),
+            page("v2.1", "app.tpk"),
+            page("v2.0", "a.b_2.0_arm.ipk"),
+        ];
+        let mut st = state_with_answers("versions", Config::default(), &answers);
+        offer_from(&mut st, PROJECT);
+        st.app.key(Key::Ok);
+        for _ in 0..2 {
+            st.app.key(Key::Right);
+        }
+        let show = st.app.key(Key::Ok).unwrap();
+        assert_eq!(show, Action::ShowVersions("a".into()));
+        st.act(show);
+        for _ in 0..400 {
+            st.pump();
+            if let Some(a) = st.app.key(Key::Ok) {
+                assert_eq!(a, Action::InstallVersion("a".into(), "v2.0".into()));
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("no versions");
     }
 
     const FORK: &str = "https://fork/repo.json";

@@ -307,6 +307,11 @@ impl Http {
         }
     }
 
+    #[cfg(test)]
+    pub fn save_for_test(&self, url: &str, body: &str) {
+        self.store(url, body.as_bytes(), None, None);
+    }
+
     /// A 304 confirms the saved copy: it counts as fetched now.
     fn touch(&self, url: &str) {
         if let Some((_, mut m)) = self.cached(url) {

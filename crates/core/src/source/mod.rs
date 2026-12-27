@@ -5,12 +5,14 @@
 //! Only parsing lives here; fetching is the app's job.
 
 mod feed;
+mod readme;
 mod release;
 
 pub use feed::{FeedEntry, parse_release_feed, release_entry};
+pub use readme::readme_pictures;
 pub use release::{
-    Asset, ProjectInfo, Release, find_checksum, ipk_id_version, package_from_ipk, parse_info,
-    parse_release, parse_release_html, tag_from_location,
+    Asset, ProjectInfo, Release, file_of_build, find_checksum, ipk_id_version, package_from_ipk,
+    parse_info, parse_release, parse_release_html, tag_from_location,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +81,14 @@ impl Project {
     /// The HTML fragment the release page loads its file list from.
     pub fn release_assets_web(&self, tag: &str) -> String {
         format!("{}/releases/expanded_assets/{tag}", self.web_url())
+    }
+
+    /// Where a file of the project's main branch is read. GitHub only.
+    pub fn file(&self, path: &str) -> Option<String> {
+        matches!(self.forge, Forge::GitHub).then(|| {
+            let (owner, repo) = (&self.owner, &self.repo);
+            format!("https://raw.githubusercontent.com/{owner}/{repo}/HEAD/{path}")
+        })
     }
 
     fn api(&self) -> String {

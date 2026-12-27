@@ -2,14 +2,70 @@
 //! with categories filled in and installed versions compared.
 
 use crate::category::{Category, CategoryMap};
+use crate::order::Order;
 use crate::repo::{Package, RepoIndex};
 use crate::source::{self, Forge, Project};
 use crate::version;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
 fn project_of(source_url: &str, p: &Package) -> Option<Project> {
     source::project(source_url)
         .or_else(|| source::project(p.manifest.as_ref()?.source_url.as_deref()?))
+}
+
+/// The builds of one app that one source offers, under the names that tell them
+/// apart. Without such names the newest one is all there is.
+pub fn variants_of<'a>(
+    offers: impl IntoIterator<Item = &'a Package>,
+) -> Vec<(String, &'a Package)> {
+    let mut out: Vec<(String, &Package)> = Vec::new();
+    for p in offers {
+        let name = p.variant.clone().or_else(|| in_brackets(&p.title));
+        let name = name.unwrap_or_default();
+        match out.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, kept)) if newer(p, kept) => *kept = p,
+            Some(_) => {}
+            None => out.push((name, p)),
+        }
+    }
+    out
+}
+
+/// `Nuvio (Full HD)` → `Full HD`.
+fn in_brackets(title: &str) -> Option<String> {
+    let (_, name) = title.strip_suffix(')')?.rsplit_once('(')?;
+    (!name.trim().is_empty()).then(|| name.trim().to_owned())
+}
+
+fn version_of(p: &Package) -> Option<&str> {
+    p.manifest.as_ref().map(|m| m.version.as_str())
+}
+
+fn newer(a: &Package, b: &Package) -> bool {
+    match (version_of(a), version_of(b)) {
+        (Some(a), Some(b)) => version::is_newer(a, b),
+        (Some(_), None) => true,
+        _ => false,
+    }
+}
+
+/// Which of `variants` to offer: the one `picked`, else the newest, the first
+/// of them on a tie.
+pub fn pick_variant(variants: &[(String, &Package)], picked: Option<&str>) -> usize {
+    if let Some(k) = variants
+        .iter()
+        .position(|(n, _)| Some(n.as_str()) == picked)
+    {
+        return k;
+    }
+    let mut best = 0;
+    for k in 1..variants.len() {
+        if newer(variants[k].1, variants[best].1) {
+            best = k;
+        }
+    }
+    best
 }
 
 /// How sure it is that an installed app came from the source of its `Entry`.
@@ -29,6 +85,30 @@ pub enum Follows {
     Nobody,
 }
 
+/// Builds of one app: name and version.
+pub type Variants = Vec<(String, Option<String>)>;
+
+/// What another source has of an app.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Offer {
+    pub repo: String,
+    pub version: Option<String>,
+    /// Empty unless there are several builds to choose from.
+    pub variants: Variants,
+}
+
+/// Which build of an app is installed, as the config remembers it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Picked {
+    /// None: its source has had several builds, and nobody said which one it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The version it was installed at. With another one in place, something
+    /// other than Homecraft installed it since, perhaps another build.
+    #[serde(default)]
+    pub version: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub package: Package,
@@ -44,8 +124,21 @@ pub struct Entry {
     pub held: bool,
     /// Whether its updates come from `repo`.
     pub follows: Follows,
-    /// Other sources offering the same app id (often a fork): repo URL and version.
-    pub alternatives: Vec<(String, Option<String>)>,
+    /// Other sources offering the same app id (often a fork).
+    pub alternatives: Vec<Offer>,
+    /// The builds its source offers, when there is something to choose: there
+    /// are several, or it is not known whether the one left is the installed
+    /// one. `package` is one of them.
+    pub variants: Variants,
+    /// The name of that one.
+    pub variant: Option<String>,
+    /// The name `package` has among the builds of the app, though it may be the
+    /// only one: empty when it has none.
+    pub build: String,
+    /// It is installed, and it is not certain which of the variants it is, or
+    /// that its source still has it. Updating could swap it for another one, so
+    /// that is for the person to say.
+    pub variant_unknown: bool,
 }
 
 impl Entry {
@@ -114,16 +207,25 @@ impl Catalog {
         installed: &HashMap<String, String>,
         recorded: &HashMap<String, String>,
     ) -> Self {
-        Self::build_with_own(repos, categories, installed, recorded, None)
+        Self::build_with_own(
+            repos,
+            categories,
+            installed,
+            recorded,
+            &BTreeMap::new(),
+            None,
+        )
     }
 
-    /// `build`, where the app `own.0` may only come from the source `own.1`.
+    /// `build`, with the variant recorded for each app, and
+    /// where the app `own.0` may only come from the source `own.1`.
     /// Homecraft's own updates: no other source gets to replace it.
     pub fn build_with_own<'a>(
         repos: impl IntoIterator<Item = (&'a str, &'a RepoIndex)>,
         categories: &CategoryMap,
         installed: &HashMap<String, String>,
         recorded: &HashMap<String, String>,
+        picked: &BTreeMap<String, Picked>,
         own: Option<(&str, &str)>,
     ) -> Self {
         // Every offer of each id, in priority order.
@@ -141,7 +243,6 @@ impl Catalog {
                 list.push((url, p));
             }
         }
-        let version_of = |p: &Package| p.manifest.as_ref().map(|m| m.version.clone());
         let mut entries: Vec<Entry> = Vec::with_capacity(order.len());
         for id in order {
             let list = &offers[id];
@@ -152,18 +253,16 @@ impl Catalog {
                 && installed.contains_key(*other)
             {
                 installed_as = Some((*other).to_owned());
-                have = list.iter().find_map(|(_, p)| version_of(p));
+                have = list
+                    .iter()
+                    .find_map(|(_, p)| version_of(p))
+                    .map(str::to_owned);
             }
             let have = have.as_ref();
             let newest = || {
                 let mut best = 0;
                 for (k, (_, p)) in list.iter().enumerate().skip(1) {
-                    let newer = match (version_of(p), version_of(list[best].1)) {
-                        (Some(a), Some(b)) => version::is_newer(&a, &b),
-                        (Some(_), None) => true,
-                        _ => false,
-                    };
-                    if newer {
+                    if newer(p, list[best].1) {
                         best = k;
                     }
                 }
@@ -179,13 +278,14 @@ impl Catalog {
                     .map_or_else(|| (newest(), Follows::Nobody), |k| (k, Follows::Source)),
                 (Some(v), None) => list
                     .iter()
-                    .position(|(_, p)| version_of(p).as_deref() == Some(v.as_str()))
+                    .position(|(_, p)| version_of(p) == Some(v.as_str()))
                     .map_or_else(
                         || {
                             let project = |(url, p): &(&str, &Package)| project_of(url, p);
                             let first = project(&list[0]);
                             let same = first.is_some() && list.iter().all(|o| project(o) == first);
-                            if list.len() == 1 || same {
+                            let one_source = list.iter().all(|(url, _)| *url == list[0].0);
+                            if one_source || same {
                                 (newest(), Follows::OnlyOffer)
                             } else {
                                 (newest(), Follows::Nobody)
@@ -194,13 +294,34 @@ impl Catalog {
                         |k| (k, Follows::Source),
                     ),
             };
-            let (url, p) = list[chosen];
+            let url = list[chosen].0;
+            // That source may have several builds of the app.
+            let variants = variants_of(list.iter().filter(|(u, _)| *u == url).map(|(_, p)| *p));
+            let picked = picked.get(id);
+            let name = picked.and_then(|p| p.name.as_deref());
+            // Known only when Homecraft installed it and it is still that one.
+            // A version proves nothing: builds are not always released together.
+            let sure = picked.is_some_and(|p| {
+                have == Some(&p.version) && variants.iter().any(|(n, _)| Some(n.as_str()) == name)
+            });
+            let variant_unknown =
+                have.is_some() && !sure && (picked.is_some() || variants.len() > 1);
+            let to_choose = variants.len() > 1 || variant_unknown;
+            let (variant, p) = &variants[pick_variant(&variants, name)];
+            let p: &Package = p;
             // A category from any copy beats none.
             let category = p
                 .category
                 .or_else(|| list.iter().find_map(|(_, p)| p.category))
                 .or_else(|| categories.get(id));
             let mut package = p.clone();
+            // The name is for all of them.
+            if to_choose
+                && let Some(title) = p.title.strip_suffix(&format!("({variant})"))
+                && !title.trim().is_empty()
+            {
+                package.title = title.trim().to_owned();
+            }
             // SVG is not drawn: borrow the same app's icon from a source with one.
             let drawable = |p: &Package| p.icon_uri.clone().filter(|u| !u.ends_with(".svg"));
             if drawable(p).is_none()
@@ -216,16 +337,30 @@ impl Catalog {
                 installed_as,
                 held: false,
                 follows,
-                alternatives: list
-                    .iter()
-                    .enumerate()
-                    .filter(|(k, _)| *k != chosen)
-                    .map(|(_, (u, p))| ((*u).to_owned(), version_of(p)))
-                    .collect(),
+                alternatives: other_sources(list, url),
+                variant: to_choose.then(|| variant.clone()),
+                build: variant.clone(),
+                variant_unknown,
+                variants: if to_choose {
+                    names_and_versions(&variants)
+                } else {
+                    Vec::new()
+                },
             });
         }
-        entries.sort_by_cached_key(|e| e.package.title.to_lowercase());
-        Catalog { entries }
+        let mut catalog = Catalog { entries };
+        catalog.sort(Order::Name, false, |_| None);
+        catalog
+    }
+
+    /// Put the entries in `order` (`Order::sort`), for every list to follow.
+    pub fn sort<'a>(
+        &mut self,
+        order: Order,
+        reversed: bool,
+        date: impl Fn(&Entry) -> Option<&'a str>,
+    ) {
+        order.sort(&mut self.entries, reversed, date);
     }
 
     /// Keep these apps at the version they have: `held` is app id → the
@@ -290,6 +425,35 @@ impl Catalog {
     pub fn update_count(&self) -> usize {
         self.entries.iter().filter(|e| e.has_update()).count()
     }
+}
+
+fn names_and_versions(variants: &[(String, &Package)]) -> Variants {
+    variants
+        .iter()
+        .map(|(name, p)| (name.clone(), version_of(p).map(str::to_owned)))
+        .collect()
+}
+
+/// What every source of `list` but `chosen` has.
+fn other_sources(list: &[(&str, &Package)], chosen: &str) -> Vec<Offer> {
+    let mut out: Vec<Offer> = Vec::new();
+    for &(url, _) in list.iter().filter(|(url, _)| *url != chosen) {
+        if out.iter().any(|o| o.repo == url) {
+            continue;
+        }
+        let variants = variants_of(list.iter().filter(|(u, _)| *u == url).map(|(_, p)| *p));
+        let newest = pick_variant(&variants, None);
+        out.push(Offer {
+            repo: url.to_owned(),
+            version: version_of(variants[newest].1).map(str::to_owned),
+            variants: if variants.len() > 1 {
+                names_and_versions(&variants)
+            } else {
+                Vec::new()
+            },
+        });
+    }
+    out
 }
 
 fn matches(e: &Entry, words: &[String]) -> bool {

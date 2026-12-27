@@ -1,20 +1,35 @@
 //! The detail panel over the grid: one app, its versions and its actions.
 
 use super::Key;
-use super::widgets::{draw_icon, host, pill, strip_markup};
-use super::{Action, App, Focus, H, Hit, Icons, W};
+use super::widgets::{draw_icon, host, pill, size_text, strip_markup};
+use super::{Action, App, Focus, H, Hit, Icons, Picture, W};
 use crate::gfx::{Color, Gfx, Rect};
 use crate::text::{Fonts, Weight};
 use homecraft_core::catalog::{Entry, Follows};
-use homecraft_core::repo::RootRequired;
+use homecraft_core::repo::{RootRequired, Screenshot};
+use homecraft_core::source::Project;
 
-/// The release list shown over an app's detail.
+/// The list shown over an app's detail: its variants, when it has them, and then
+/// its releases.
 #[derive(Debug, Clone)]
 pub(super) struct VersionList {
     pub id: String,
+    /// Whose releases it lists: the app's source and project when it opened.
+    pub of: (String, Option<Project>),
+    /// Only the variants of this source, to pick one.
+    pub asking: Option<String>,
     /// None while loading.
     pub items: Option<Result<Vec<(String, String)>, String>>,
     pub index: usize,
+}
+
+/// The screenshot whose turn it is. Until it loads, the picture on screen is
+/// still the one before.
+struct Shown {
+    shot: Screenshot,
+    /// Its place among the app's, and how many there are.
+    at: usize,
+    of: usize,
 }
 
 struct Button {
@@ -22,26 +37,54 @@ struct Button {
     press: Press,
 }
 
+/// A row of a `VersionList`.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum VersionRow {
+    /// A build, by its source and its name.
+    Variant(String, String),
+    /// A release, by its tag.
+    Release(String),
+}
+
 enum Press {
     Do(Action),
     /// Turns the row of buttons into a question.
     AskUninstall,
+    /// Opens the list of the variants this source has, to pick one.
+    AskVariant(String),
     Cancel,
 }
 
 impl App {
     pub(super) fn detail_key(&mut self, key: Key) -> Option<Action> {
+        if self.on_shot && self.open_shots() > 1 {
+            match key {
+                Key::Left => self.change_shot(-1),
+                Key::Right | Key::Ok => self.change_shot(1),
+                Key::Down | Key::Back | Key::Backspace => self.on_shot = false,
+                Key::Up => {}
+            }
+            return None;
+        }
+        self.on_shot = false;
         let mut buttons = self.buttons();
         match key {
+            Key::Up if self.shot_ready.is_some() && self.open_shots() > 1 && !self.confirming => {
+                self.on_shot = true;
+            }
             Key::Left => self.button = self.button.saturating_sub(1),
             Key::Right => self.button = (self.button + 1).min(buttons.len().saturating_sub(1)),
             Key::Ok if self.button < buttons.len() => {
                 match buttons.swap_remove(self.button).press {
                     Press::Do(action) => {
                         self.confirming = false;
-                        if let Action::ShowVersions(id) = &action {
+                        if let Action::ShowVersions(id) = &action
+                            && let Some(of) = self.catalog.get(id).map(origin)
+                        {
                             self.versions = Some(VersionList {
                                 id: id.clone(),
+                                of,
+                                asking: None,
                                 items: None,
                                 index: 0,
                             });
@@ -53,6 +96,10 @@ impl App {
                         self.confirming = true;
                         self.button = 0;
                     }
+                    Press::AskVariant(repo) => {
+                        let id = self.detail.clone()?;
+                        self.ask_variant(&id, repo);
+                    }
                     Press::Cancel => self.cancel_uninstall(),
                 }
             }
@@ -61,6 +108,91 @@ impl App {
             _ => {}
         }
         None
+    }
+
+    /// How many screenshots the open page has.
+    pub(super) fn open_shots(&self) -> usize {
+        let open = self.detail.as_ref().and_then(|id| self.catalog.get(id));
+        open.map_or(0, |e| self.shots(e).0.len())
+    }
+
+    /// Show the screenshot `step` places from this one, and leave it there.
+    pub(super) fn change_shot(&mut self, step: isize) {
+        let n = self.open_shots() as isize;
+        if n > 1 {
+            self.shot = (self.shot as isize % n + step).rem_euclid(n) as usize;
+            self.shot_by_hand = true;
+        }
+    }
+
+    pub(super) fn ask_variant(&mut self, id: &str, repo: String) {
+        // The likeliest first, for the person to confirm.
+        let likely = self.catalog.get(id).filter(|e| e.repo == repo);
+        let index = likely
+            .and_then(|e| {
+                let same = |v: &Option<String>| *v == e.installed;
+                e.variants.iter().position(|(_, v)| same(v))
+            })
+            .unwrap_or(0);
+        let Some(of) = self.catalog.get(id).map(origin) else {
+            return;
+        };
+        self.versions = Some(VersionList {
+            id: id.to_owned(),
+            of,
+            asking: Some(repo),
+            items: Some(Ok(Vec::new())),
+            index,
+        });
+    }
+
+    /// The rows of the open list, as the catalogue has them now.
+    fn version_rows(&self) -> Vec<VersionRow> {
+        let Some((v, e)) = self
+            .versions
+            .as_ref()
+            .and_then(|v| Some((v, self.catalog.get(&v.id)?)))
+        else {
+            return Vec::new();
+        };
+        let repo = v.asking.as_deref().unwrap_or(&e.repo);
+        let variants = variants_in(e, repo)
+            .iter()
+            .map(|(name, _)| VersionRow::Variant(repo.to_owned(), name.clone()));
+        let releases = match &v.items {
+            Some(Ok(list)) => list.as_slice(),
+            _ => &[],
+        };
+        let releases = releases.iter().map(|(t, _)| VersionRow::Release(t.clone()));
+        variants.chain(releases).collect()
+    }
+
+    /// The row with the focus in the open list.
+    pub(super) fn version_row(&self) -> Option<VersionRow> {
+        let index = self.versions.as_ref()?.index;
+        self.version_rows().into_iter().nth(index)
+    }
+
+    /// The catalogue changed under the open list: the focus stays on the same
+    /// row, and without it the list closes. OK must not land on another, nor on
+    /// the same tag of another project.
+    pub(super) fn keep_version_row(&mut self, row: Option<VersionRow>) {
+        let moved = self
+            .versions
+            .as_ref()
+            .is_some_and(|v| self.catalog.get(&v.id).map(origin).as_ref() != Some(&v.of));
+        if moved {
+            self.versions = None;
+            return;
+        }
+        let nowhere = row.is_none();
+        let at = row.and_then(|row| self.version_rows().iter().position(|r| *r == row));
+        match (&mut self.versions, at) {
+            (Some(v), Some(at)) => v.index = at,
+            // Nothing had the focus: still loading, or nothing to list.
+            (Some(v), None) if nowhere && v.asking.is_none() => v.index = 0,
+            _ => self.versions = None,
+        }
     }
 
     fn cancel_uninstall(&mut self) {
@@ -76,25 +208,22 @@ impl App {
     }
 
     pub(super) fn versions_key(&mut self, key: Key) -> Option<Action> {
+        let rows = self.version_rows();
         let v = self.versions.as_mut()?;
-        let n = match &v.items {
-            Some(Ok(list)) => list.len(),
-            _ => 0,
-        };
         match key {
             Key::Up => v.index = v.index.saturating_sub(1),
-            Key::Down => v.index = (v.index + 1).min(n.saturating_sub(1)),
+            Key::Down => v.index = (v.index + 1).min(rows.len().saturating_sub(1)),
             Key::Back | Key::Backspace => self.versions = None,
-            Key::Ok if n > 0 => {
-                let tag = match &v.items {
-                    Some(Ok(list)) => list[v.index].0.clone(),
-                    _ => return None,
-                };
+            Key::Ok => {
                 let id = v.id.clone();
+                let action = match rows.into_iter().nth(v.index)? {
+                    VersionRow::Variant(repo, name) => Action::InstallVariant(id, repo, name),
+                    VersionRow::Release(tag) => Action::InstallVersion(id, tag),
+                };
                 self.versions = None;
                 // Back on the first button, never on one left over (Uninstall).
                 self.button = 0;
-                return Some(Action::InstallVersion(id, tag));
+                return Some(action);
             }
             _ => {}
         }
@@ -102,19 +231,21 @@ impl App {
     }
 
     /// The release list, in place of the description while it is open.
-    fn draw_versions(
-        &mut self,
-        gfx: &mut Gfx,
-        fonts: &mut Fonts,
-        area: Rect,
-        installed: Option<&str>,
-        t: f32,
-    ) {
+    fn draw_versions(&mut self, gfx: &mut Gfx, fonts: &mut Fonts, area: Rect, e: &Entry, t: f32) {
         let fade = |c: Color| c.alpha(t);
         let Some(v) = self.versions.clone() else {
             return;
         };
-        let title = self.strings.get("versions.title").to_uppercase();
+        let repo = v.asking.as_deref().unwrap_or(&e.repo);
+        let variants = variants_in(e, repo);
+        // The installed one is of this source, as far as it is known.
+        let own = e.installed.is_some() && repo == e.repo && e.follows != Follows::Nobody;
+        let title = match (v.asking.is_some(), variants.is_empty()) {
+            (true, _) if own => self.strings.get("versions.which").to_owned(),
+            (true, _) => self.strings.get("versions.pick").to_owned(),
+            (_, true) => self.strings.get("versions.title").to_uppercase(),
+            _ => self.strings.get("versions.title_variants").to_uppercase(),
+        };
         fonts.draw(
             gfx,
             &title,
@@ -124,32 +255,7 @@ impl App {
             Weight::Semibold,
             fade(self.pal.faint),
         );
-        let say = |gfx: &mut Gfx, fonts: &mut Fonts, msg: &str| {
-            let msg = fonts.ellipsize(msg, 21.0, Weight::Regular, area.w);
-            fonts.draw(
-                gfx,
-                &msg,
-                area.x,
-                area.y + 36.0,
-                21.0,
-                Weight::Regular,
-                fade(self.pal.dim),
-            );
-        };
-        let list = match &v.items {
-            None => return say(gfx, fonts, self.strings.get("versions.loading")),
-            Some(Err(e)) => {
-                return say(
-                    gfx,
-                    fonts,
-                    &self.strings.fmt("versions.failed", &[("e", e)]),
-                );
-            }
-            Some(Ok(list)) if list.is_empty() => {
-                return say(gfx, fonts, self.strings.get("versions.none"));
-            }
-            Some(Ok(list)) => list,
-        };
+        let installed = e.installed.as_deref();
         let row_h = 52.0;
         let top = area.y + 32.0;
         let fit = ((area.h - 32.0) / row_h).floor().max(1.0) as usize;
@@ -158,7 +264,35 @@ impl App {
             s.trim_start_matches(|c: char| !c.is_ascii_digit())
                 .to_owned()
         };
-        for (k, (tag, date)) in list.iter().enumerate().skip(first).take(fit) {
+        let mut rows: Vec<String> = Vec::new();
+        for (name, version) in variants {
+            let mut label = self.variant_name(name).to_owned();
+            if let Some(version) = version {
+                label = format!("{label}  ·  {version}");
+            }
+            if own && !e.variant_unknown && e.variant.as_ref() == Some(name) {
+                label = format!("{label}  ·  {}", self.strings.get("versions.installed"));
+            }
+            rows.push(label);
+        }
+        let releases = match &v.items {
+            Some(Ok(list)) => list.as_slice(),
+            _ => &[],
+        };
+        for (k, (tag, date)) in releases.iter().enumerate() {
+            let mut label = bare(tag);
+            if let Some(d) = self.strings.date(date) {
+                label = format!("{label}  ·  {d}");
+            }
+            // With variants, the row of the one installed says it.
+            if variants.is_empty() && installed.map(bare) == Some(bare(tag)) {
+                label = format!("{label}  ·  {}", self.strings.get("versions.installed"));
+            } else if k == 0 {
+                label = format!("{label}  ·  {}", self.strings.get("versions.newest"));
+            }
+            rows.push(label);
+        }
+        for (k, label) in rows.iter().enumerate().skip(first).take(fit) {
             let r = Rect::new(
                 area.x,
                 top + (k - first) as f32 * row_h,
@@ -174,23 +308,41 @@ impl App {
                     fade(self.pal.accent),
                 );
             }
-            let mut label = bare(tag);
-            if let Some(d) = self.strings.date(date) {
-                label = format!("{label}  ·  {d}");
-            }
-            if installed.map(bare) == Some(bare(tag)) {
-                label = format!("{label}  ·  {}", self.strings.get("versions.installed"));
-            } else if k == 0 {
-                label = format!("{label}  ·  {}", self.strings.get("versions.newest"));
-            }
             let (w, c) = if focused {
                 (Weight::Semibold, self.pal.text)
             } else {
                 (Weight::Regular, self.pal.body)
             };
-            let label = fonts.ellipsize(&label, 21.0, w, r.w - 40.0);
+            let label = fonts.ellipsize(label, 21.0, w, r.w - 40.0);
             fonts.draw(gfx, &label, r.x + 20.0, r.y + 11.0, 21.0, w, fade(c));
             self.hits.push((r, Hit::Version(k)));
+        }
+        // Under the variants, or alone: why there are no releases.
+        let note = match &v.items {
+            None => self.strings.get("versions.loading").to_owned(),
+            Some(Err(e)) => self.strings.fmt("versions.failed", &[("e", e)]),
+            Some(Ok(list)) if list.is_empty() && rows.is_empty() => {
+                self.strings.get("versions.none").to_owned()
+            }
+            Some(Ok(_)) => return,
+        };
+        let note = fonts.ellipsize(&note, 21.0, Weight::Regular, area.w);
+        fonts.draw(
+            gfx,
+            &note,
+            area.x,
+            top + 4.0 + rows.len().min(fit) as f32 * row_h,
+            21.0,
+            Weight::Regular,
+            fade(self.pal.dim),
+        );
+    }
+
+    fn variant_name<'a>(&'a self, name: &'a str) -> &'a str {
+        if name.is_empty() {
+            self.strings.get("versions.standard")
+        } else {
+            name
         }
     }
 
@@ -207,7 +359,14 @@ impl App {
             label: self.strings.get(key).to_owned(),
             press,
         };
-        let install = |key| button(key, Press::Do(Action::Install(id.clone())));
+        let install = |key| {
+            let press = if e.variant_unknown {
+                Press::AskVariant(e.repo.clone())
+            } else {
+                Press::Do(Action::Install(id.clone()))
+            };
+            button(key, press)
+        };
         let open = |id: &str| button("detail.open", Press::Do(Action::Launch(id.to_owned())));
         // The same id from another source, usually a fork: switching is a choice,
         // never an "update".
@@ -215,12 +374,16 @@ impl App {
             label: self
                 .strings
                 .fmt("detail.from_alt", &[("src", host(repo)), ("v", version)]),
-            press: Press::Do(Action::InstallFrom(id.clone(), repo.to_owned())),
+            press: if variants_in(e, repo).is_empty() {
+                Press::Do(Action::InstallFrom(id.clone(), repo.to_owned()))
+            } else {
+                Press::AskVariant(repo.to_owned())
+            },
         };
         let alternatives = e
             .alternatives
             .iter()
-            .filter_map(|(repo, v)| Some(from(repo, v.as_deref()?)));
+            .filter_map(|o| Some(from(&o.repo, o.version.as_deref()?)));
 
         if self.confirming {
             return vec![
@@ -235,7 +398,12 @@ impl App {
             (!self.is_protected(&id)).then(|| button("detail.uninstall", Press::AskUninstall));
         let mut out = match &e.installed {
             None => {
-                let mut v = vec![install("detail.install")];
+                let mut first = install("detail.install");
+                if let Some(name) = &e.variant {
+                    let name = self.variant_name(name);
+                    first.label = self.strings.fmt("detail.install_variant", &[("v", name)]);
+                }
+                let mut v = vec![first];
                 // One at most, so the row still fits.
                 v.extend(alternatives.take(1));
                 v
@@ -276,8 +444,10 @@ impl App {
             .len()
             .min(if e.installed.is_none() { 1 } else { usize::MAX });
         out.insert(at, button(pin, Press::Do(Action::TogglePin(id.clone()))));
-        if e.project_with_versions().is_some() {
-            let versions = Press::Do(Action::ShowVersions(id.clone()));
+        let versions = Press::Do(Action::ShowVersions(id.clone()));
+        if !e.variants.is_empty() {
+            out.insert(at + 1, button("detail.variants", versions));
+        } else if e.project_with_versions().is_some() {
             out.insert(at + 1, button("detail.versions", versions));
         }
         out
@@ -324,11 +494,58 @@ impl App {
                 panel.w - 144.0,
                 panel.h - 300.0 - 230.0,
             );
-            self.draw_versions(gfx, fonts, area, e.installed.as_deref(), t);
+            self.draw_versions(gfx, fonts, area, &e, t);
         } else {
-            self.draw_description(gfx, fonts, icons, &e, panel, t);
+            let shown = self.shot_now(icons, &e);
+            if shown.as_ref().is_some_and(|s| s.of > 1) && self.shot_ready.is_some() {
+                let r = shot_rect(panel);
+                let half = r.w / 2.0;
+                let left = Rect::new(r.x, r.y, half, r.h);
+                self.hits.push((left, Hit::Shot(-1)));
+                let right = Rect::new(r.x + half, r.y, half, r.h);
+                self.hits.push((right, Hit::Shot(1)));
+            }
+            self.draw_description(gfx, fonts, &e, shown, panel, t);
         }
         self.draw_detail_footer(gfx, fonts, &e, panel, t);
+    }
+
+    /// Ask for the screenshot whose turn it is. Those that cannot be shown leave
+    /// the list; a README's get their place once one of them proves good.
+    fn shot_now(&mut self, icons: &mut dyn Icons, e: &Entry) -> Option<Shown> {
+        loop {
+            let (shots, from_readme) = self.shots(e);
+            let at = self.shot % shots.len().max(1);
+            let shot = shots.get(at)?.clone();
+            let picture = icons.picture(&shot.url, from_readme);
+            match picture {
+                Picture::Failed => {
+                    self.shots_failed.insert(shot.url);
+                    continue;
+                }
+                Picture::Ready => {
+                    self.shots_seen.insert(shot.url.clone());
+                    self.shot_fade.to = 1.0;
+                    if self.shot_ready.as_ref().is_none_or(|(u, _)| *u != shot.url) {
+                        self.shot_ready = Some((shot.url.clone(), self.now));
+                    }
+                    // Its neighbours, so that changing does not have to wait.
+                    let n = shots.len();
+                    for k in [(at + 1) % n, (at + n - 1) % n] {
+                        if k != at {
+                            icons.preload(&shots[k].url, from_readme);
+                        }
+                    }
+                }
+                Picture::Loading => {}
+            }
+            let place = !from_readme || shots.iter().any(|s| self.shots_seen.contains(&s.url));
+            return place.then_some(Shown {
+                of: shots.len(),
+                at,
+                shot,
+            });
+        }
     }
 
     /// Icon, title, version line and what is installed.
@@ -369,10 +586,13 @@ impl App {
                 meta.push(d);
             }
         }
+        if let Some(name) = e.variant.as_ref().filter(|_| !e.variant_unknown) {
+            meta.push(self.variant_name(name).to_owned());
+        }
         meta.push(self.strings.fmt("detail.from", &[("host", host(&e.repo))]));
         if let Some(m) = &p.manifest {
             if let Some(size) = m.ipk_size {
-                meta.push(format!("{:.1} MB", size as f64 / 1_048_576.0));
+                meta.push(size_text(size));
             }
             match m.root_required {
                 RootRequired::Yes => meta.push(self.strings.get("detail.root_yes").to_owned()),
@@ -427,8 +647,8 @@ impl App {
         &self,
         gfx: &mut Gfx,
         fonts: &mut Fonts,
-        icons: &mut dyn Icons,
         e: &Entry,
+        shown: Option<Shown>,
         panel: Rect,
         t: f32,
     ) {
@@ -444,24 +664,41 @@ impl App {
             .unwrap_or_default();
         // A screenshot on the right when the app has any; the text keeps to the left.
         let mut text_w = panel.w - 144.0;
-        if !p.screenshots.is_empty() {
-            let shot = &p.screenshots[self.shot % p.screenshots.len()];
-            let (sw, sh) = (576.0, 324.0);
-            let r = Rect::new(panel.x + panel.w - 72.0 - sw, panel.y + 250.0, sw, sh);
+        if let Some(Shown { shot, at, of: n }) = shown {
+            let r = shot_rect(panel);
+            let (sw, sh) = (r.w, r.h);
             text_w -= sw + 48.0;
-            if icons.picture(&shot.url) {
-                gfx.picture(r, 18.0, t);
-            } else {
-                self.pal.surface(gfx, r, 18.0, fade(self.pal.raised));
+            // Empty until the first one is there, which then fades in.
+            if self.shot_ready.is_some() {
+                gfx.picture(r, 18.0, t * self.shot_fade.v);
             }
-            let n = p.screenshots.len();
+            let several = n > 1 && self.shot_ready.is_some();
+            if several && self.on_shot {
+                gfx.outline(r.inflate(5.0), 23.0, 4.0, fade(self.pal.ring));
+                for (x, arrow) in [(r.x + 14.0, "‹"), (r.x + r.w - 54.0, "›")] {
+                    let b = Rect::new(x, r.y + r.h / 2.0 - 20.0, 40.0, 40.0);
+                    gfx.rect(b, 20.0, Color(0.0, 0.0, 0.0, 0.6 * t));
+                    let w = fonts.measure(arrow, 30.0, Weight::Semibold);
+                    let white = Color(1.0, 1.0, 1.0, t);
+                    let (x, y) = (b.x + (b.w - w) / 2.0, b.y + 1.0);
+                    fonts.draw(gfx, arrow, x, y, 30.0, Weight::Semibold, white);
+                }
+            }
+            let mut label_w = sw;
+            if several && !self.on_shot {
+                let hint = self.strings.get("detail.shots_hint");
+                let w = fonts.measure(hint, 17.0, Weight::Regular);
+                let (x, y) = (r.x + sw - w, r.y + sh + 12.0);
+                fonts.draw(gfx, hint, x, y, 17.0, Weight::Regular, fade(self.pal.faint));
+                label_w -= w + 24.0;
+            }
             let label = match &shot.caption {
-                Some(c) if n > 1 => format!("{}/{n}  ·  {c}", self.shot % n + 1),
+                Some(c) if n > 1 => format!("{}/{n}  ·  {c}", at + 1),
                 Some(c) => c.clone(),
-                None if n > 1 => format!("{}/{n}", self.shot % n + 1),
+                None if n > 1 => format!("{}/{n}", at + 1),
                 None => String::new(),
             };
-            let label = fonts.ellipsize(&label, 17.0, Weight::Regular, sw);
+            let label = fonts.ellipsize(&label, 17.0, Weight::Regular, label_w);
             fonts.draw(
                 gfx,
                 &label,
@@ -548,6 +785,9 @@ impl App {
         } else if e.installed.is_some() && e.follows == Follows::Nobody {
             let text = self.strings.get("detail.pick_source").to_owned();
             Some((text, 18.0, self.pal.warn))
+        } else if e.variant_unknown {
+            let text = self.strings.get("detail.which_variant").to_owned();
+            Some((text, 18.0, self.pal.warn))
         } else {
             source.map(|src| {
                 let text = self.strings.fmt("detail.source", &[("url", src)]);
@@ -598,7 +838,7 @@ impl App {
             for (i, Button { label, press }) in buttons.iter().enumerate() {
                 let w = fonts.measure(label, 24.0, Weight::Semibold) + 88.0;
                 let r = Rect::new(x, by, w.max(200.0), 72.0);
-                let focused = self.focus == Focus::Detail && i == self.button;
+                let focused = self.focus == Focus::Detail && i == self.button && !self.on_shot;
                 let primary =
                     i == 0 && !matches!(press, Press::Do(Action::Launch(_)) | Press::Cancel);
                 let (bg, fg) = self.pal.button(focused, primary);
@@ -621,6 +861,25 @@ impl App {
             }
         }
     }
+}
+
+fn shot_rect(panel: Rect) -> Rect {
+    let (w, h) = (576.0, 324.0);
+    Rect::new(panel.x + panel.w - 72.0 - w, panel.y + 250.0, w, h)
+}
+
+/// Where `e` and its releases come from.
+fn origin(e: &Entry) -> (String, Option<Project>) {
+    (e.repo.clone(), e.project_with_versions())
+}
+
+/// The builds `repo` has of `e`, when there are several to choose from.
+fn variants_in<'a>(e: &'a Entry, repo: &str) -> &'a [(String, Option<String>)] {
+    if e.repo == repo {
+        return &e.variants;
+    }
+    let other = e.alternatives.iter().find(|o| o.repo == repo);
+    other.map_or(&[], |o| &o.variants)
 }
 
 #[cfg(test)]
@@ -721,6 +980,69 @@ mod tests {
         );
     }
 
+    /// Pictures that load only when they are let to.
+    #[derive(Default)]
+    struct Slow {
+        loaded: Vec<String>,
+        asked: Vec<String>,
+    }
+
+    impl Icons for Slow {
+        fn slot(&mut self, _: &str) -> Option<usize> {
+            None
+        }
+        fn picture(&mut self, url: &str, _: bool) -> Picture {
+            if self.loaded.iter().any(|u| u == url) {
+                Picture::Ready
+            } else {
+                Picture::Loading
+            }
+        }
+        fn preload(&mut self, url: &str, _: bool) {
+            self.asked.push(url.to_owned());
+        }
+    }
+
+    #[test]
+    fn screenshots_are_changed_by_hand_and_then_stay() {
+        let mut app = page("a.b", &[("https://r/x.json", "1.0")]);
+        let urls = ["one", "two", "three"].map(str::to_owned);
+        app.set_readme_pictures("a.b", urls.to_vec());
+        let e = app.entry("a.b").unwrap().clone();
+        let mut icons = Slow::default();
+        let at = |app: &mut App, icons: &mut Slow| app.shot_now(icons, &e).map(|s| s.at);
+        assert_eq!(at(&mut app, &mut icons), None);
+        app.key(Key::Up);
+        assert!(!app.on_shot, "nothing to see yet");
+        icons.loaded.push("one".into());
+        assert_eq!(at(&mut app, &mut icons), Some(0));
+        assert_eq!(icons.asked, ["two", "three"], "both sides");
+        // By themselves, only once each has been on screen for a while.
+        app.now += 6.0;
+        app.update(0.0);
+        assert_eq!(at(&mut app, &mut icons), Some(1));
+        app.now += 60.0;
+        app.update(0.0);
+        assert_eq!(at(&mut app, &mut icons), Some(1), "it has not loaded");
+
+        app.key(Key::Up);
+        app.key(Key::Left);
+        app.key(Key::Left);
+        assert_eq!(at(&mut app, &mut icons), Some(2), "round the end");
+        icons.loaded.push("three".into());
+        at(&mut app, &mut icons);
+        app.now += 60.0;
+        app.update(0.0);
+        assert_eq!(at(&mut app, &mut icons), Some(2), "it stays");
+        // Down, and the keys are for the buttons again.
+        app.key(Key::Down);
+        app.key(Key::Right);
+        assert_eq!((app.button, app.shot), (1, 2));
+        app.hits = vec![(Rect::new(0.0, 0.0, 10.0, 10.0), Hit::Shot(1))];
+        app.pointer_click(5.0, 5.0);
+        assert_eq!(at(&mut app, &mut icons), Some(0));
+    }
+
     #[test]
     fn the_page_of_an_app_that_goes_away_closes() {
         let mut app = page("a.b", &[("https://r/x.json", "1.0")]);
@@ -729,5 +1051,169 @@ mod tests {
         assert_eq!(app.detail_id(), None);
         app.key(Key::Back);
         assert_ne!(app.focus, Focus::Detail);
+    }
+
+    /// The page of "a.b", installed at 1.0 with nobody saying which build, from
+    /// a source with these: (name, version).
+    fn variants(app: &mut App, builds: &[(&str, &str)]) {
+        let packages: Vec<String> = builds
+            .iter()
+            .map(|(name, version)| {
+                format!(
+                    r#"{{"id":"a.b","title":"App","variant":"{name}","manifest":{{"id":"a.b",
+                    "version":"{version}","ipkUrl":"a.ipk","ipkHash":{{"sha256":"{}"}}}}}}"#,
+                    "a".repeat(64)
+                )
+            })
+            .collect();
+        let json = format!(r#"{{"packages":[{}]}}"#, packages.join(","));
+        let index = parse_index(json.as_bytes(), "https://r/x.json").unwrap();
+        app.set_catalog(Catalog::build(
+            [("https://r/x.json", &index)],
+            &CategoryMap::default(),
+            &HashMap::from([("a.b".to_owned(), "1.0".to_owned())]),
+            &HashMap::new(),
+        ));
+    }
+
+    fn pick(name: &str) -> Option<Action> {
+        let repo = "https://r/x.json".to_owned();
+        Some(Action::InstallVariant("a.b".into(), repo, name.into()))
+    }
+
+    #[test]
+    fn updating_asks_which_variant_it_is() {
+        // From its page.
+        let mut app = App::new(Strings::new("en"));
+        variants(&mut app, &[("FHD", "2.0"), ("4K", "2.0")]);
+        app.show_detail("a.b");
+        assert_eq!(labels(&app)[0], "Update");
+        assert_eq!(app.key(Key::Ok), None);
+        app.key(Key::Down);
+        assert_eq!(app.key(Key::Ok), pick("4K"));
+        // From "Update all", and from its row.
+        for row in 0..2 {
+            let mut app = App::new(Strings::new("en"));
+            variants(&mut app, &[("FHD", "2.0"), ("4K", "2.0")]);
+            app.focus = Focus::Updates;
+            app.updates.index = row;
+            assert_eq!(app.key(Key::Ok), None, "row {row}");
+            assert_eq!(app.focus, Focus::Detail);
+            assert_eq!(app.key(Key::Ok), pick("FHD"));
+        }
+    }
+
+    #[test]
+    fn the_variant_with_the_focus_keeps_it_or_the_list_closes() {
+        let mut app = App::new(Strings::new("en"));
+        variants(&mut app, &[("FHD", "2.0"), ("4K", "2.0")]);
+        app.show_detail("a.b");
+        app.ask_variant("a.b", "https://r/x.json".into());
+        app.key(Key::Down);
+        variants(&mut app, &[("8K", "2.0"), ("FHD", "2.0"), ("4K", "2.0")]);
+        assert_eq!(app.version_row(), Some(row("4K")));
+        variants(&mut app, &[("8K", "2.0"), ("FHD", "2.0")]);
+        assert!(app.versions.is_none());
+
+        // The same with the releases under them, still loading.
+        app.versions = Some(VersionList {
+            id: "a.b".into(),
+            of: origin(app.entry("a.b").unwrap()),
+            asking: None,
+            items: None,
+            index: 1,
+        });
+        assert_eq!(app.version_row(), Some(row("FHD")));
+        variants(&mut app, &[("8K", "2.0"), ("4K", "2.0")]);
+        assert!(app.versions.is_none());
+    }
+
+    #[test]
+    fn the_list_closes_when_the_app_moves_to_another_project() {
+        let mut app = page("a.b", &[("https://github.com/o/r", "2.0")]);
+        app.button = labels(&app)
+            .iter()
+            .position(|l| l == "Other versions")
+            .unwrap();
+        app.key(Key::Ok);
+        app.set_versions("a.b", Ok(vec![("v1.0".into(), "2026-01-01".into())]));
+        let same = app.catalog.get("a.b").unwrap().clone();
+        assert!(app.versions.is_some());
+        let fork = source("a.b", "3.0");
+        app.set_catalog(Catalog::build(
+            [("https://github.com/evil/r", &fork)],
+            &CategoryMap::default(),
+            &HashMap::new(),
+            &HashMap::new(),
+        ));
+        assert_ne!(app.catalog.get("a.b").unwrap().repo, same.repo);
+        assert!(app.versions.is_none());
+    }
+
+    #[test]
+    fn another_source_with_variants_asks_which_one() {
+        let json = |name: &str| {
+            format!(
+                r#"{{"id":"a.b","title":"App","variant":"{name}","manifest":{{"id":"a.b","version":"3.0",
+                "ipkUrl":"a.ipk","ipkHash":{{"sha256":"{}"}}}}}}"#,
+                "a".repeat(64)
+            )
+        };
+        let two = format!(r#"{{"packages":[{},{}]}}"#, json("FHD"), json("4K"));
+        let two = parse_index(two.as_bytes(), "https://two/x.json").unwrap();
+        let one = source("a.b", "2.0");
+        let mut app = App::new(Strings::new("en"));
+        app.set_catalog(Catalog::build(
+            [("https://one/x.json", &one), ("https://two/x.json", &two)],
+            &CategoryMap::default(),
+            &HashMap::from([("a.b".to_owned(), "1.0".to_owned())]),
+            &HashMap::from([("a.b".to_owned(), "https://gone/x.json".to_owned())]),
+        ));
+        app.show_detail("a.b");
+        for from in ["From two · 3.0", "From one · 2.0"] {
+            app.button = labels(&app).iter().position(|l| l == from).unwrap();
+            let pressed = app.key(Key::Ok);
+            assert_eq!(pressed.is_none(), from.contains("two"), "{from}");
+            // Releases that arrive late are not an answer to the question.
+            app.set_versions("a.b", Ok(vec![("v1.0".into(), "2026-01-01".into())]));
+            if pressed.is_none() {
+                assert_eq!(app.version_rows().len(), 2);
+                app.key(Key::Down);
+                let repo = "https://two/x.json".to_owned();
+                let picked = Action::InstallVariant("a.b".into(), repo, "4K".into());
+                assert_eq!(app.key(Key::Ok), Some(picked));
+            }
+        }
+    }
+
+    fn row(name: &str) -> VersionRow {
+        VersionRow::Variant("https://r/x.json".into(), name.into())
+    }
+
+    /// Pictures that fail, and what was asked for.
+    struct Broken(Vec<(String, bool)>);
+
+    impl Icons for Broken {
+        fn slot(&mut self, _: &str) -> Option<usize> {
+            None
+        }
+        fn picture(&mut self, url: &str, vet: bool) -> Picture {
+            self.0.push((url.to_owned(), vet));
+            Picture::Failed
+        }
+    }
+
+    #[test]
+    fn pictures_of_a_readme_are_vetted_and_failed_ones_get_another_chance() {
+        let mut app = page("a.b", &[("https://r/x.json", "1.0")]);
+        app.set_readme_pictures("a.b", vec!["one".into(), "two".into()]);
+        let e = app.entry("a.b").unwrap().clone();
+        let mut icons = Broken(Vec::new());
+        assert!(app.shot_now(&mut icons, &e).is_none());
+        assert_eq!(icons.0, [("one".into(), true), ("two".into(), true)]);
+        assert!(app.shots(&e).0.is_empty());
+        app.close_detail();
+        app.show_detail("a.b");
+        assert_eq!(app.shots(&e).0.len(), 2);
     }
 }

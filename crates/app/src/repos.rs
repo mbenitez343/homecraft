@@ -3,9 +3,12 @@
 //! `Http`, so a source that stops answering keeps its apps.
 
 use crate::http::{FetchError, Http};
+use homecraft_core::catalog::variants_of;
 use homecraft_core::config::Feed;
-use homecraft_core::repo::{MAX_PACKAGES, Manifest, RepoIndex, parse_index, parse_manifest};
-use homecraft_core::source::{self, Kind, Project, Release};
+use homecraft_core::repo::{
+    MAX_PACKAGES, Manifest, Package, RepoIndex, parse_index, parse_manifest,
+};
+use homecraft_core::source::{self, Asset, Kind, Project, Release};
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
@@ -181,7 +184,7 @@ fn load(http: &Http, feed: &Feed) -> Answer {
 }
 
 /// Run `f` over `items` on `n` threads. Results come back in input order.
-fn par_map<T: Send, R: Send>(items: Vec<T>, n: usize, f: impl Fn(T) -> R + Sync) -> Vec<R> {
+pub fn par_map<T: Send, R: Send>(items: Vec<T>, n: usize, f: impl Fn(T) -> R + Sync) -> Vec<R> {
     let total = items.len();
     let queue = Mutex::new(items.into_iter().enumerate().collect::<VecDeque<_>>());
     let out = Mutex::new(Vec::with_capacity(total));
@@ -350,12 +353,25 @@ fn add_bare_ipks(http: &Http, p: &Project, release: &Release, index: &mut RepoIn
     } else {
         Vec::new()
     };
+    // A hash that names no file is of the IPK only if there is no other.
+    let only = release.ipks.len() + release.spare.len() == 1;
     for ipk in &release.ipks {
         let sha = ipk.sha256.clone().or_else(|| {
-            sums.iter().find_map(|(url, text)| {
-                let for_this = url.ends_with(&format!("/{}.sha256", ipk.name));
-                source::find_checksum(text, &ipk.name, for_this || release.ipks.len() == 1)
-            })
+            let own = format!("/{}.sha256", ipk.name);
+            let named_after_a_file = |url: &str| {
+                let stem = url.strip_suffix(".sha256").unwrap_or("");
+                let kinds = [".ipk", ".tpk", ".wgt", ".apk", ".zip", ".gz", ".json"];
+                kinds.iter().any(|k| stem.ends_with(k))
+            };
+            // The file for this IPK before any other.
+            let (mine, others): (Vec<_>, Vec<_>) =
+                sums.iter().partition(|(u, _)| u.ends_with(&own));
+            let mine = mine.iter().map(|(_, text)| (text, true));
+            let others = others
+                .iter()
+                .map(|(url, text)| (text, only && !named_after_a_file(url)));
+            mine.chain(others)
+                .find_map(|(text, bare)| source::find_checksum(text, &ipk.name, bare))
         });
         if sha.is_none() {
             index.warnings.push(format!(
@@ -369,21 +385,116 @@ fn add_bare_ipks(http: &Http, p: &Project, release: &Release, index: &mut RepoIn
     }
 }
 
-/// The manifest of `id` in the release tagged `tag`, for installing a
-/// version other than the newest. GitHub only, from the web pages (no quota).
-pub fn manifest_at(http: &Http, p: &Project, tag: &str, id: &str) -> Result<Manifest, String> {
+/// The builds an app comes in, for finding the right one in a release.
+pub struct Builds {
+    /// The one to install; None when nobody has said which.
+    pub wanted: Option<String>,
+    pub names: Vec<String>,
+}
+
+/// The manifest of `id` in the release tagged `tag`, for installing a version
+/// other than the newest. GitHub only, from the web pages (no quota). With
+/// `builds`, it is of the build wanted, whose name comes back, or an error if it
+/// cannot be told which file that is.
+pub fn manifest_at(
+    http: &Http,
+    p: &Project,
+    tag: &str,
+    id: &str,
+    builds: Option<&Builds>,
+) -> Result<(Manifest, Option<String>), String> {
     let page = http
         .get(&p.release_assets_web(tag))
         .map_err(|e| e.to_string())?;
     let html = String::from_utf8_lossy(&page.body);
     let release = source::parse_release_html(&html, tag);
-    let (index, _) = packages_of(http, p, &release).map_err(|e| e.to_string())?;
-    index
-        .packages
+    let none = || format!("{tag} has no installable package for {id}");
+    let of_app = |release: &Release| -> Result<Vec<Package>, String> {
+        let (index, _) = packages_of(http, p, release).map_err(|e| e.to_string())?;
+        let packages = index.packages.into_iter();
+        Ok(packages.filter(|pkg| pkg.id == id).collect())
+    };
+    let Some(builds) = builds else {
+        let first = of_app(&release)?.into_iter().next();
+        return Ok((first.and_then(|pkg| pkg.manifest).ok_or_else(none)?, None));
+    };
+    let unsure = || format!("{tag} has several builds and it can't be told which is yours");
+    let wanted = builds.wanted.as_ref().ok_or_else(unsure)?;
+    let files: Vec<Asset> = release.ipks.iter().chain(&release.spare).cloned().collect();
+    if files.is_empty() {
+        // Its files are elsewhere: only the names in its repo.json can tell.
+        let packages = of_app(&release)?;
+        let found = variants_of(&packages)
+            .into_iter()
+            .find(|(n, _)| n == wanted);
+        let manifest = found.and_then(|(_, pkg)| pkg.manifest.clone());
+        return Ok((manifest.ok_or_else(unsure)?, Some(wanted.clone())));
+    }
+    let names: Vec<&str> = files.iter().map(|a| a.name.as_str()).collect();
+    let k = source::file_of_build(&names, id, wanted, &builds.names).ok_or_else(unsure)?;
+    // The others stay known, for reading the checksum files.
+    let mut spare = files;
+    let file = spare.swap_remove(k);
+    let release = Release {
+        ipks: vec![file.clone()],
+        spare,
+        ..release
+    };
+    let mut manifests: Vec<Manifest> = of_app(&release)?
         .into_iter()
-        .find(|pkg| pkg.id == id)
-        .and_then(|pkg| pkg.manifest)
-        .ok_or_else(|| format!("{tag} has no installable package for {id}"))
+        .filter_map(|pkg| pkg.manifest)
+        .collect();
+    let own = manifests.iter().position(|m| m.ipk_url == file.url);
+    let manifest = match own {
+        Some(k) => manifests.swap_remove(k),
+        // The release describes another build of the app: this one is the same
+        // but for its file, whose name says that it is of this app.
+        None => {
+            let m = manifests.into_iter().next().ok_or_else(none)?;
+            let version = source::ipk_id_version(&file.name).map(|(_, v)| v);
+            Manifest {
+                sha256: file
+                    .sha256
+                    .ok_or_else(|| format!("{}: no digest", file.name))?,
+                ipk_url: file.url,
+                ipk_size: file.size,
+                version: version.unwrap_or(m.version),
+                ..m
+            }
+        }
+    };
+    Ok((manifest, Some(wanted.clone())))
+}
+
+/// Whether the release tagged `tag` has anything for this TV: some projects
+/// publish for others too. A page that cannot be read gets the benefit of the
+/// doubt.
+///
+/// With `builds`, whether it has the one wanted of the app `id`: one that cannot
+/// be told from the others would be refused later (`manifest_at`).
+pub fn is_installable(
+    http: &Http,
+    p: &Project,
+    tag: &str,
+    id: &str,
+    builds: Option<&Builds>,
+) -> bool {
+    let Ok(page) = http.get(&p.release_assets_web(tag)) else {
+        return true;
+    };
+    let html = String::from_utf8_lossy(&page.body);
+    // Every release lists its source archives; without them the markup changed.
+    let release = source::parse_release_html(&html, tag);
+    if release.is_empty() {
+        return !html.contains("/archive/");
+    }
+    let files = release.ipks.iter().chain(&release.spare);
+    let files: Vec<&str> = files.map(|a| a.name.as_str()).collect();
+    let Some(builds) = builds.filter(|_| !files.is_empty()) else {
+        return true;
+    };
+    let wanted = builds.wanted.as_ref();
+    wanted.is_some_and(|w| source::file_of_build(&files, id, w, &builds.names).is_some())
 }
 
 /// A GitHub release read from the web pages, which cost no API quota.
@@ -456,6 +567,146 @@ mod tests {
             m.ipk_url,
             "https://github.com/o/aurora-tv/releases/latest/download/a_1.3.5_arm.ipk"
         );
+    }
+
+    /// A release whose manifest is for one build and has another one beside it,
+    /// as Nuvio Legacy's.
+    #[test]
+    fn an_older_version_is_of_the_build_that_was_picked() {
+        let dir = std::env::temp_dir().join(format!("homecraft-older-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = source::project("https://github.com/o/r").unwrap();
+        let base = "/o/r/releases/download/v1";
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        let html = format!(
+            r#"<a href="{base}/a.b_1.0_arm.ipk">sha256:{a} <a href="{base}/a.b_1.0_arm-highcache.ipk">sha256:{b}
+            <a href="{base}/a.b.manifest.json"> <a href="/o/r/archive/v1.zip">"#
+        );
+        put(&dir, &p.release_assets_web("v1"), &html);
+        let manifest = serde_json::json!({"id": "a.b", "version": "1.0", "ipkUrl": "a.b_1.0_arm.ipk",
+            "ipkHash": {"sha256": a}});
+        put(
+            &dir,
+            &format!("https://github.com{base}/a.b.manifest.json"),
+            &manifest.to_string(),
+        );
+        let http = Http::offline(dir.clone());
+        let of = |wanted: Option<&str>| {
+            let builds = Builds {
+                wanted: wanted.map(str::to_owned),
+                names: vec!["standard".into(), "high cache".into()],
+            };
+            manifest_at(&http, &p, "v1", "a.b", Some(&builds))
+        };
+        let (m, name) = of(Some("high cache")).unwrap();
+        assert!(
+            m.ipk_url.ends_with("highcache.ipk") && m.sha256 == b,
+            "{m:?}"
+        );
+        assert_eq!(name.as_deref(), Some("high cache"));
+        let (m, _) = of(Some("standard")).unwrap();
+        assert!(m.ipk_url.ends_with("_arm.ipk") && m.sha256 == a, "{m:?}");
+        assert!(of(None).is_err(), "nobody said which");
+        // Before the variants had names, and with a file of who knows what.
+        let html = format!(r#"<a href="{base}/a.b_1.0_arm-other.ipk">sha256:{a}"#);
+        put(&dir, &p.release_assets_web("v0"), &html);
+        let builds = Builds {
+            wanted: Some("standard".into()),
+            names: vec!["standard".into(), "high cache".into()],
+        };
+        assert!(manifest_at(&http, &p, "v0", "a.b", Some(&builds)).is_err());
+        // Bare checksums, each in the file named after its IPK.
+        let html = format!(
+            r#"<a href="{base}/a.b_1.0_arm.ipk"> <a href="{base}/a.b_1.0_arm-highcache.ipk">
+            <a href="{base}/sha256sums">"#
+        );
+        put(&dir, &p.release_assets_web("v2"), &html);
+        put(&dir, &format!("https://github.com{base}/sha256sums"), &a);
+        let builds = Builds {
+            wanted: Some("high cache".into()),
+            ..builds
+        };
+        let got = manifest_at(&http, &p, "v2", "a.b", Some(&builds));
+        assert!(got.is_err(), "whose hash it is, nobody says: {got:?}");
+        // The manifest is for the other build, and this one has no digest.
+        let html = format!(
+            r#"<a href="{base}/a.b_1.0_arm.ipk"> <a href="{base}/a.b_1.0_arm-highcache.ipk">
+            <a href="{base}/a.b.manifest.json">"#
+        );
+        put(&dir, &p.release_assets_web("v3"), &html);
+        let got = manifest_at(&http, &p, "v3", "a.b", Some(&builds));
+        assert!(got.is_err(), "the hash is of the other one: {got:?}");
+        // Files kept elsewhere: by the names in the repo.json.
+        let html = format!(r#"<a href="{base}/repo.json">"#);
+        put(&dir, &p.release_assets_web("v4"), &html);
+        let index = serde_json::json!({"packages": [{"id": "a.b", "title": "x (slim)",
+            "manifest": manifest}]});
+        put(
+            &dir,
+            &format!("https://github.com{base}/repo.json"),
+            &index.to_string(),
+        );
+        let got = manifest_at(&http, &p, "v4", "a.b", Some(&builds));
+        assert!(got.is_err(), "{got:?}");
+        let builds = Builds {
+            wanted: Some("slim".into()),
+            ..builds
+        };
+        assert!(manifest_at(&http, &p, "v4", "a.b", Some(&builds)).is_ok());
+        // A bare hash next to another file's: each to its own.
+        let html = format!(
+            r#"<a href="{base}/a.b_1.0_aarch64.ipk"> <a href="{base}/a.b_1.0_arm.ipk">
+            <a href="{base}/a.b_1.0_aarch64.ipk.sha256"> <a href="{base}/a.b_1.0_arm.ipk.sha256">"#
+        );
+        put(&dir, &p.release_assets_web("v5"), &html);
+        for (file, hash) in [("aarch64", &a), ("arm", &b)] {
+            let url = format!("https://github.com{base}/a.b_1.0_{file}.ipk.sha256");
+            put(&dir, &url, hash);
+        }
+        let (m, _) = manifest_at(&http, &p, "v5", "a.b", None).unwrap();
+        assert_eq!(m.sha256, b);
+        // An app without variants is as before.
+        assert!(manifest_at(&http, &p, "v1", "a.b", None).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_release_for_other_tvs_is_not_installable() {
+        let dir = std::env::temp_dir().join(format!("homecraft-tpk-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = source::project("https://github.com/o/r").unwrap();
+        let page = |tag: &str, file: &str| {
+            let html = format!(
+                r#"<a href="/o/r/releases/download/{tag}/{file}"><a href="/o/r/archive/{tag}.zip">"#
+            );
+            put(&dir, &p.release_assets_web(tag), &html);
+        };
+        page("v2.1.0", "Nuvio.tpk");
+        page("v2.0.8", "a.b_2.0.8_arm.ipk");
+        let http = Http::offline(dir.clone());
+        assert!(!is_installable(&http, &p, "v2.1.0", "a.b", None));
+        assert!(is_installable(&http, &p, "v2.0.8", "a.b", None));
+        // Of an app with variants, only what is known to be the right one.
+        let builds = |wanted: Option<&str>| Builds {
+            wanted: wanted.map(str::to_owned),
+            names: vec!["standard".into(), "eARC".into()],
+        };
+        for (wanted, ok) in [
+            (Some("standard"), true),
+            (Some("eARC"), false),
+            (None, false),
+        ] {
+            let builds = builds(wanted);
+            assert_eq!(
+                is_installable(&http, &p, "v2.0.8", "a.b", Some(&builds)),
+                ok
+            );
+        }
+        assert!(
+            is_installable(&http, &p, "v1", "a.b", None),
+            "its page cannot be read"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Two sources, one that answers and one that accepts and says nothing.

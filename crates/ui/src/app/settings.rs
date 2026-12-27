@@ -13,6 +13,7 @@ use crate::gfx::{Gfx, Rect};
 use crate::i18n::LANGUAGES;
 use crate::text::{Fonts, Weight};
 use crate::theme;
+use homecraft_core::order::Order;
 
 /// The page's own state: which row has focus, the URL being typed.
 #[derive(Default)]
@@ -67,8 +68,9 @@ pub struct SettingsView {
     pub language: Option<String>,
     /// A `theme::THEMES` id; None is the default.
     pub theme: Option<String>,
-    /// Apps with updates, then installed ones, first.
-    pub installed_first: bool,
+    pub order: Order,
+    /// That order the other way round.
+    pub reversed: bool,
     /// App ids that go before all others.
     pub pinned: Vec<String>,
     pub auto_update: bool,
@@ -123,7 +125,14 @@ impl App {
         if !view.oled {
             self.dim.to = 0.0;
         }
+        let sorted = (self.view.order, self.view.reversed) == (view.order, view.reversed);
         self.view = view;
+        if !sorted {
+            // Another order is asked for to see what comes first.
+            self.sort_catalog();
+            self.grid_index = 0;
+            self.scroll.to = 0.0;
+        }
     }
 
     fn items(&self) -> Vec<Item> {
