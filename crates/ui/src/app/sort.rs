@@ -100,7 +100,8 @@ impl App {
             Order::Size => Some(size_text(figure)),
             Order::Date => self.strings.date(date?),
             _ if figure < 10_000 => Some(figure.to_string()),
-            _ => Some(format!("{:.1}k", figure as f64 / 1000.0)),
+            _ if figure < 1_000_000 => Some(format!("{:.1}k", figure as f64 / 1e3)),
+            _ => Some(format!("{:.1}M", figure as f64 / 1e6)),
         }
     }
 
