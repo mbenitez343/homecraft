@@ -1,7 +1,7 @@
 //! The orders the list can be in: a small panel under the "Sort" button. OK on
 //! an order takes it, and OK again turns it round.
 
-use super::widgets::size_text;
+use super::widgets::{count_text, size_text};
 use super::{Action, App, Ease, Focus, H, Hit, Key, W, release_date};
 use crate::gfx::{Color, Gfx, Rect};
 use crate::text::{Fonts, Weight};
@@ -99,9 +99,7 @@ impl App {
         match self.view.order {
             Order::Size => Some(size_text(figure)),
             Order::Date => self.strings.date(date?),
-            _ if figure < 10_000 => Some(figure.to_string()),
-            _ if figure < 1_000_000 => Some(format!("{:.1}k", figure as f64 / 1e3)),
-            _ => Some(format!("{:.1}M", figure as f64 / 1e6)),
+            _ => Some(count_text(figure)),
         }
     }
 

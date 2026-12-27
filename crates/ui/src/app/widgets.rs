@@ -106,6 +106,63 @@ impl App {
     }
 }
 
+/// What goes before a figure, to tell what it is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Mark {
+    Star,
+    /// An arrow down onto a line.
+    Download,
+    /// A drive: a flat box with its light.
+    Disk,
+}
+
+impl Mark {
+    /// Room it takes before text of `size`, with the gap.
+    pub fn width(self, size: f32) -> f32 {
+        size * if self == Mark::Disk { 1.375 } else { 1.2 }
+    }
+
+    pub fn color(self, pal: &Palette, text: Color) -> Color {
+        if self == Mark::Star { pal.warn } else { text }
+    }
+
+    /// Beside text of `size` drawn at the same `y`.
+    pub fn draw(self, gfx: &mut Gfx, fonts: &mut Fonts, x: f32, y: f32, size: f32, color: Color) {
+        let k = size / 16.0;
+        let mut rect = |dx: f32, dy: f32, w: f32, h: f32| {
+            let r = Rect::new(x + dx * k, y + dy * k, w * k, h * k);
+            gfx.rect(r, w.min(h) * k / 2.0, color);
+        };
+        match self {
+            Mark::Star => {
+                fonts.draw(gfx, "★", x, y, size, Weight::Semibold, color);
+            }
+            Mark::Download => {
+                rect(5.1, 2.0, 1.8, 9.0);
+                for n in 0..4 {
+                    let n = n as f32;
+                    rect(2.0 + n, 7.0 + n, 8.0 - 2.0 * n, 1.4);
+                }
+                rect(0.0, 14.0, 12.0, 1.8);
+            }
+            Mark::Disk => {
+                rect(10.5, 8.75, 2.5, 2.5);
+                let b = Rect::new(x, y + 5.0 * k, 16.0 * k, 10.0 * k);
+                gfx.outline(b, 3.0 * k, 1.5 * k, color);
+            }
+        }
+    }
+}
+
+/// `950`, `12.3k`, `1.1M`.
+pub(super) fn count_text(n: u64) -> String {
+    match n {
+        0..10_000 => n.to_string(),
+        10_000..1_000_000 => format!("{:.1}k", n as f64 / 1e3),
+        _ => format!("{:.1}M", n as f64 / 1e6),
+    }
+}
+
 /// `45 KB`, `12.3 MB`, `1.2 GB`.
 pub(super) fn size_text(bytes: u64) -> String {
     let mb = bytes as f64 / 1_048_576.0;
@@ -183,10 +240,11 @@ pub(super) fn pill(
     y: f32,
     bg: Color,
     fg: Color,
-) {
+) -> f32 {
     let w = fonts.measure(text, 16.0, Weight::Semibold) + 26.0;
     gfx.rect(Rect::new(x, y, w, 30.0), 15.0, bg);
     fonts.draw(gfx, text, x + 13.0, y + 6.0, 16.0, Weight::Semibold, fg);
+    w
 }
 
 pub fn category_key(c: Category) -> &'static str {
@@ -333,7 +391,7 @@ mod tests {
 
 #[cfg(test)]
 mod size_tests {
-    use super::size_text;
+    use super::{count_text, size_text};
 
     #[test]
     fn small_apps_have_a_size_too() {
@@ -341,5 +399,7 @@ mod size_tests {
         let sizes = [900, 46_000, mb - 1, mb, 12 * mb + mb / 2, 5734 * mb];
         let text = ["1 KB", "45 KB", "1023 KB", "1.0 MB", "12.5 MB", "5.6 GB"];
         assert_eq!(sizes.map(size_text), text);
+        let counts = [0, 9_999, 12_345, 1_097_100].map(count_text);
+        assert_eq!(counts, ["0", "9999", "12.3k", "1.1M"]);
     }
 }

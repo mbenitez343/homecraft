@@ -1,6 +1,6 @@
 //! The page header and the grid of app cards.
 
-use super::widgets::{draw_icon, pill, size_text, strip_markup};
+use super::widgets::{Mark, draw_icon, pill, size_text, strip_markup};
 use super::{
     App, CARD_H, COLS, CONTENT_W, CONTENT_X, Focus, GAP, GRID_TOP, H, Hit, Icons, ROW_H, SIDEBAR_W,
     W,
@@ -10,14 +10,6 @@ use crate::text::{Fonts, Weight};
 use homecraft_core::catalog::{Entry, Filter};
 use homecraft_core::order::Order;
 use homecraft_core::repo::RootRequired;
-
-/// What goes before a figure on a card, to tell what it is.
-enum Mark {
-    None,
-    Star,
-    Download,
-    Disk,
-}
 
 impl App {
     pub(super) fn max_scroll(&self) -> f32 {
@@ -290,41 +282,21 @@ impl App {
         let sorted = sorted.and_then(|_| self.figure_text(e));
         let mut y = ir.y + ir.h - 20.0;
         let mark = match self.view.order {
-            Order::Stars => Mark::Star,
-            Order::Downloads => Mark::Download,
-            _ => Mark::None,
+            Order::Stars => Some(Mark::Star),
+            Order::Downloads => Some(Mark::Download),
+            _ => None,
         };
         for (text, weight, mark) in [
-            (size, Weight::Regular, Mark::Disk),
+            (size, Weight::Regular, Some(Mark::Disk)),
             (sorted, Weight::Semibold, mark),
         ] {
             let Some(text) = text else { continue };
             let text = fonts.ellipsize(&text, 16.0, weight, r.w - 48.0 - ir.w - 10.0);
             let x = r.x + r.w - 24.0 - fonts.measure(&text, 16.0, weight);
             fonts.draw(gfx, &text, x, y, 16.0, weight, body);
-            match mark {
-                Mark::Star => {
-                    let w = fonts.measure("★", 16.0, weight);
-                    fonts.draw(gfx, "★", x - w - 5.0, y, 16.0, weight, self.pal.warn);
-                }
-                // A drive: a flat box with its light.
-                Mark::Disk => {
-                    let b = Rect::new(x - 22.0, y + 5.0, 16.0, 10.0);
-                    gfx.outline(b, 3.0, 1.5, body);
-                    gfx.rect(Rect::new(b.x + 10.5, b.y + 3.75, 2.5, 2.5), 1.25, body);
-                }
-                // An arrow down onto a line.
-                Mark::Download => {
-                    let c = x - 13.0;
-                    gfx.rect(Rect::new(c - 0.9, y + 2.0, 1.8, 9.0), 0.9, body);
-                    for k in 0..4 {
-                        let k = k as f32;
-                        let step = Rect::new(c - 4.0 + k, y + 7.0 + k, 8.0 - 2.0 * k, 1.4);
-                        gfx.rect(step, 0.7, body);
-                    }
-                    gfx.rect(Rect::new(c - 6.0, y + 14.0, 12.0, 1.8), 0.9, body);
-                }
-                Mark::None => {}
+            if let Some(mark) = mark {
+                let color = mark.color(&self.pal, body);
+                mark.draw(gfx, fonts, x - mark.width(16.0), y, 16.0, color);
             }
             y -= 24.0;
         }

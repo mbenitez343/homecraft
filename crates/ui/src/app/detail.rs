@@ -1,7 +1,7 @@
 //! The detail panel over the grid: one app, its versions and its actions.
 
 use super::Key;
-use super::widgets::{draw_icon, host, pill, size_text, strip_markup};
+use super::widgets::{Mark, count_text, draw_icon, host, pill, size_text, strip_markup};
 use super::{Action, App, Focus, H, Hit, Icons, Picture, W};
 use crate::gfx::{Color, Gfx, Rect};
 use crate::text::{Fonts, Weight};
@@ -615,6 +615,7 @@ impl App {
             Weight::Regular,
             fade(self.pal.dim),
         );
+        let mut x = tx;
         if let Some(v) = &e.installed {
             let key = if e.held {
                 "detail.held_version"
@@ -622,7 +623,7 @@ impl App {
                 "detail.installed_version"
             };
             let label = self.strings.fmt(key, &[("v", v)]);
-            pill(
+            x += pill(
                 gfx,
                 fonts,
                 &label,
@@ -638,7 +639,20 @@ impl App {
                 } else {
                     self.pal.good
                 }),
-            );
+            ) + 28.0;
+        }
+        // Only the central repository counts these.
+        for (mark, n) in [(Mark::Star, p.stars), (Mark::Download, p.downloads)] {
+            let Some(n) = n.filter(|n| *n > 0) else {
+                continue;
+            };
+            let (y, size) = (panel.y + 195.0, 19.0);
+            let color = mark.color(&self.pal, self.pal.dim);
+            mark.draw(gfx, fonts, x, y, size, fade(color));
+            x += mark.width(size);
+            let text = count_text(n);
+            let color = fade(self.pal.dim);
+            x += fonts.draw(gfx, &text, x, y, size, Weight::Semibold, color) + 28.0;
         }
     }
 
