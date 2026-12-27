@@ -183,5 +183,6 @@
  "err.variant": "no se sabe cuál de sus ficheros es tu variante",
  "versions.pick": "¿Cuál quieres?",
  "detail.which_variant": "Homecraft no sabe qué variante tienes, así que no se actualizará sola. Elige la tuya en Variantes.",
- "detail.shots_hint": "Pulsa arriba para verlas"
+ "detail.shots_hint": "Pulsa arriba para verlas",
+ "sidebar.free": "{s} libres"
 }

@@ -1,7 +1,7 @@
 //! The sidebar: logo, search field, filters with their counts, and the
 //! Settings row pinned at the bottom.
 
-use super::widgets::{gear, selected_mark};
+use super::widgets::{gear, selected_mark, size_text};
 use super::{App, Focus, H, Hit, Row, SIDEBAR_W};
 use crate::gfx::{Color, Gfx, Rect};
 use crate::text::{Fonts, Weight};
@@ -142,6 +142,13 @@ impl App {
                         Weight::Semibold,
                         self.pal.faint,
                     );
+                    // The room left on it, beside "Your TV".
+                    if let Some((free, _)) = self.space.filter(|_| *key == "filter.library") {
+                        let free = size_text(free);
+                        let text = self.strings.fmt("sidebar.free", &[("s", &free)]);
+                        let x = SIDEBAR_W - m - 20.0 - fonts.measure(&text, 15.0, Weight::Regular);
+                        fonts.draw(gfx, &text, x, y, 15.0, Weight::Regular, self.pal.faint);
+                    }
                     y += 34.0;
                 }
                 Row::Filter(f, n) => {

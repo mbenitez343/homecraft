@@ -183,5 +183,6 @@
  "err.variant": "the TV can't tell which of its files is your variant",
  "versions.pick": "Which one do you want?",
  "detail.which_variant": "Homecraft doesn't know which variant you have, so it won't update by itself. Pick yours in Variants.",
- "detail.shots_hint": "Press Up to browse"
+ "detail.shots_hint": "Press Up to browse",
+ "sidebar.free": "{s} free"
 }
