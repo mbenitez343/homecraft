@@ -106,10 +106,12 @@ impl App {
     }
 }
 
-/// `12.3 MB`, `1.2 GB`.
+/// `45 KB`, `12.3 MB`, `1.2 GB`.
 pub(super) fn size_text(bytes: u64) -> String {
     let mb = bytes as f64 / 1_048_576.0;
-    if mb < 1024.0 {
+    if mb < 1.0 {
+        format!("{} KB", bytes.div_ceil(1024).min(1023))
+    } else if mb < 1024.0 {
         format!("{mb:.1} MB")
     } else {
         format!("{:.1} GB", mb / 1024.0)
@@ -326,5 +328,18 @@ mod tests {
             host("https://github.com/ecklf/lg-luma/releases/latest/download/repo.json"),
             "ecklf"
         );
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::size_text;
+
+    #[test]
+    fn small_apps_have_a_size_too() {
+        let mb = 1024 * 1024;
+        let sizes = [900, 46_000, mb - 1, mb, 12 * mb + mb / 2, 5734 * mb];
+        let text = ["1 KB", "45 KB", "1023 KB", "1.0 MB", "12.5 MB", "5.6 GB"];
+        assert_eq!(sizes.map(size_text), text);
     }
 }

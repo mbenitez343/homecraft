@@ -275,21 +275,18 @@ impl App {
                 self.pal.warn,
             );
         }
-        // What the list is sorted by, on the icon's bottom line.
-        if let Some(figure) = self.figure_text(e) {
-            let size = 16.0;
-            let room = r.w - 48.0 - ir.w - 10.0;
-            let figure = fonts.ellipsize(&figure, size, Weight::Semibold, room);
-            let w = fonts.measure(&figure, size, Weight::Semibold);
-            fonts.draw(
-                gfx,
-                &figure,
-                r.x + r.w - 24.0 - w,
-                ir.y + ir.h - 20.0,
-                size,
-                Weight::Semibold,
-                body,
-            );
+        // Beside the icon, from its bottom line up: the size, and what the list is
+        // sorted by when that is something else.
+        let size = Order::Size.figure(e, None).map(size_text);
+        let sorted = Some(self.view.order).filter(|o| *o != Order::Size);
+        let sorted = sorted.and_then(|_| self.figure_text(e));
+        let mut y = ir.y + ir.h - 20.0;
+        for (text, weight) in [(size, Weight::Regular), (sorted, Weight::Semibold)] {
+            let Some(text) = text else { continue };
+            let text = fonts.ellipsize(&text, 16.0, weight, r.w - 48.0 - ir.w - 10.0);
+            let w = fonts.measure(&text, 16.0, weight);
+            fonts.draw(gfx, &text, r.x + r.w - 24.0 - w, y, 16.0, weight, body);
+            y -= 24.0;
         }
         let tw = r.w - 48.0;
         // A long title takes a second line, and the description gives it up.
