@@ -125,6 +125,12 @@ pub trait Icons {
     }
     /// Have `url` ready for when it is asked for as the picture.
     fn preload(&mut self, _url: &str, _vet: bool) {}
+    /// Ask for `url` whole and as large as the screen: its size once it is there.
+    fn large(&mut self, _url: &str, _vet: bool) -> Option<(f32, f32)> {
+        None
+    }
+    /// The large one is not needed any more.
+    fn close_large(&mut self) {}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,6 +266,9 @@ pub struct App {
     shot_ready: Option<(String, f32)>,
     /// The first one fades in.
     shot_fade: Ease,
+    /// The screenshot fills the screen, and how far it has got, 0 to 1.
+    full: bool,
+    full_t: Ease,
     /// Pictures from the README of apps whose source has no screenshots.
     readme_shots: HashMap<String, Vec<Screenshot>>,
     /// Screenshots, by URL, that loaded, and those that cannot be shown.
@@ -288,6 +297,8 @@ enum Hit {
     Button(usize),
     /// A side of the screenshot: the one before it, or the one after.
     Shot(isize),
+    /// The screenshot itself: to fill the screen, or to go back.
+    ShotFull,
     /// A row of the release list.
     Version(usize),
     Backdrop,
@@ -346,6 +357,8 @@ impl App {
             on_shot: false,
             shot_ready: None,
             shot_fade: Ease::default(),
+            full: false,
+            full_t: Ease::default(),
             exit_armed: None,
             versions: None,
             readme_shots: HashMap::new(),
@@ -627,6 +640,7 @@ impl App {
             self.on_shot = false;
             self.shot_ready = None;
             self.shot_fade = Ease::default();
+            self.close_full(true);
             self.detail = Some(id.to_owned());
             self.focus = Focus::Detail;
             self.button = 0;
@@ -905,6 +919,7 @@ impl App {
         self.detail_t.to = 0.0;
         self.versions = None;
         self.confirming = false;
+        self.close_full(true);
     }
 
     pub fn pointer_move(&mut self, x: f32, y: f32) {
@@ -919,6 +934,8 @@ impl App {
                 self.on_shot = false;
                 self.button = i;
             }
+            Some(Hit::Shot(_) | Hit::ShotFull) if !self.full => self.on_shot = true,
+            Some(Hit::Panel) if self.focus == Focus::Detail => self.on_shot = false,
             Some(Hit::Version(i)) => self.pick_version(i),
             Some(Hit::Sort(i)) => self.sort.index = i,
             _ => {}
@@ -954,6 +971,14 @@ impl App {
             }
             Hit::Shot(step) => {
                 self.change_shot(step);
+                None
+            }
+            Hit::ShotFull => {
+                if self.full {
+                    self.close_full(false);
+                } else {
+                    self.open_full();
+                }
                 None
             }
             Hit::Button(i) => {
@@ -1064,6 +1089,9 @@ impl App {
         moving |= self.updates.scroll.step(dt, 14.0);
         moving |= self.add.t.step(dt, 16.0);
         moving |= self.shot_fade.step(dt, 8.0);
+        moving |= self.full_t.step(dt, 14.0);
+        // The large picture is asked for a moment after the small one.
+        moving |= self.full && !self.shot_settled();
         if self.detail_t.step(dt, 16.0) {
             moving = true;
         } else if self.detail_t.v == 0.0
@@ -1140,8 +1168,9 @@ impl App {
         if self.add.t.v > 0.0 {
             self.draw_add_panel(gfx, fonts);
         }
+        self.draw_full(gfx, fonts, icons);
         self.draw_toast(gfx, fonts);
-        if let Some(b) = &self.badge {
+        if let Some(b) = self.badge.as_ref().filter(|_| self.full_t.v == 0.0) {
             let w = fonts.measure(b, 17.0, Weight::Semibold) + 28.0;
             // In the Settings row, which has room on its right.
             let r = Rect::new(SIDEBAR_W - 40.0 - w, H - 75.0, w, 34.0);

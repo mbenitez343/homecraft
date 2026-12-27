@@ -21,6 +21,10 @@ const REFRESH: Duration = Duration::from_secs(7 * 24 * 3600);
 const PICTURE: &str = "picture:";
 /// The same for a picture that may be no screenshot (`cover_vetted`).
 const VETTED: &str = "vetted:";
+/// And whole, to fill the screen: of either kind.
+const LARGE: &str = "large:";
+const LARGE_VETTED: &str = "large-vetted:";
+const SCREEN: (u32, u32) = (1920, 1080);
 /// Decoded screenshots kept in memory, so cycling through an app's is instant.
 const KEEP_PICTURES: usize = 4;
 
@@ -30,6 +34,17 @@ enum State {
     Failed,
 }
 
+/// The picture that fills the screen.
+struct Large {
+    url: String,
+    /// Once it is in its texture.
+    size: Option<(f32, f32)>,
+}
+
+/// What a worker made of an address: pixels, and how many across and down when
+/// that is not known beforehand.
+type Made = Option<((u32, u32), Vec<u8>)>;
+
 pub struct IconStore {
     state: HashMap<String, State>,
     /// The icon in each atlas slot, and when it was last on screen.
@@ -37,7 +52,7 @@ pub struct IconStore {
     /// Goes up with every frame.
     clock: u64,
     tx: Sender<String>,
-    rx: Receiver<(String, Option<Vec<u8>>)>,
+    rx: Receiver<(String, Made)>,
     in_flight: usize,
     /// Screenshots: decoded ones by URL (None: failed), the one asked for last,
     /// and the one the picture texture holds.
@@ -47,6 +62,7 @@ pub struct IconStore {
     pending: HashSet<String>,
     wanted: Option<String>,
     shown: Option<String>,
+    large: Option<Large>,
 }
 
 impl IconStore {
@@ -79,12 +95,17 @@ impl IconStore {
                     };
                     // A decoder that panics costs its image, not the worker.
                     let rgba = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let fixed = |px| ((0, 0), px);
                         if let Some(u) = url.strip_prefix(PICTURE) {
-                            obtain(&agent, &cache_dir, u, |i| Some(cover(i)))
+                            obtain(&agent, &cache_dir, u, |i| Some(cover(i))).map(fixed)
                         } else if let Some(u) = url.strip_prefix(VETTED) {
-                            obtain(&strict, &cache_dir, u, cover_vetted)
+                            obtain(&strict, &cache_dir, u, cover_vetted).map(fixed)
+                        } else if let Some(u) = url.strip_prefix(LARGE) {
+                            obtain(&agent, &cache_dir, u, |i| Some(whole(i)))
+                        } else if let Some(u) = url.strip_prefix(LARGE_VETTED) {
+                            obtain(&strict, &cache_dir, u, |i| Some(whole(i)))
                         } else {
-                            obtain(&agent, &cache_dir, &url, |i| Some(fit(i)))
+                            obtain(&agent, &cache_dir, &url, |i| Some(fit(i))).map(fixed)
                         }
                     }))
                     .ok()
@@ -107,6 +128,7 @@ impl IconStore {
             pending: HashSet::new(),
             wanted: None,
             shown: None,
+            large: None,
         }
     }
 
@@ -116,6 +138,21 @@ impl IconStore {
         self.clock += 1;
         while let Ok((url, rgba)) = self.rx.try_recv() {
             self.in_flight -= 1;
+            if let Some(u) = url
+                .strip_prefix(LARGE)
+                .or_else(|| url.strip_prefix(LARGE_VETTED))
+            {
+                // Unless the person has gone on to another meanwhile.
+                if let Some(large) = self.large.as_mut().filter(|l| l.url == u)
+                    && let Some(((w, h), px)) = rgba
+                {
+                    gfx.upload_large(w as i32, h as i32, &px);
+                    large.size = Some((w as f32, h as f32));
+                    changed = true;
+                }
+                continue;
+            }
+            let rgba = rgba.map(|(_, px)| px);
             if let Some(u) = url
                 .strip_prefix(PICTURE)
                 .or_else(|| url.strip_prefix(VETTED))
@@ -139,6 +176,9 @@ impl IconStore {
             };
             self.state.insert(url, state);
             changed = true;
+        }
+        if self.large.is_none() {
+            gfx.drop_large();
         }
         // Put the wanted picture in the texture once it is decoded.
         if let Some(want) = self.wanted.clone()
@@ -196,6 +236,23 @@ impl IconStore {
 }
 
 impl Icons for IconStore {
+    fn large(&mut self, url: &str, vet: bool) -> Option<(f32, f32)> {
+        if self.large.as_ref().is_none_or(|l| l.url != url) {
+            self.large = Some(Large {
+                url: url.to_owned(),
+                size: None,
+            });
+            self.in_flight += 1;
+            let kind = if vet { LARGE_VETTED } else { LARGE };
+            let _ = self.tx.send(format!("{kind}{url}"));
+        }
+        self.large.as_ref()?.size
+    }
+
+    fn close_large(&mut self) {
+        self.large = None;
+    }
+
     fn preload(&mut self, url: &str, vet: bool) {
         self.ask_picture(url, vet);
     }
@@ -238,12 +295,12 @@ impl Icons for IconStore {
 /// The image at `url`, shaped by `shape`: from the disk if it is there and
 /// recent, else from the network, else from the disk however old. Only what
 /// decodes is saved, so a bad answer is not kept.
-fn obtain(
+fn obtain<T>(
     agent: &ureq::Agent,
     cache_dir: &Path,
     url: &str,
-    shape: fn(image::RgbaImage) -> Option<Vec<u8>>,
-) -> Option<Vec<u8>> {
+    shape: fn(image::RgbaImage) -> Option<T>,
+) -> Option<T> {
     if let Some(data) = url.strip_prefix("data:") {
         return decode(&decode_data_uri(data)?).and_then(shape);
     }
@@ -299,6 +356,24 @@ fn cover(img: image::RgbaImage) -> Vec<u8> {
         )
         .into_rgba8()
         .into_raw()
+}
+
+/// The whole image over black, no larger than the screen, and its size.
+fn whole(img: image::RgbaImage) -> ((u32, u32), Vec<u8>) {
+    let (w, h) = img.dimensions();
+    let mut img = image::DynamicImage::ImageRgba8(img);
+    if w > SCREEN.0 || h > SCREEN.1 {
+        img = img.resize(SCREEN.0, SCREEN.1, image::imageops::FilterType::Triangle);
+    }
+    let mut img = img.into_rgba8();
+    for p in img.pixels_mut() {
+        let a = u16::from(p[3]);
+        for c in 0..3 {
+            p[c] = (u16::from(p[c]) * a / 255) as u8;
+        }
+        p[3] = 255;
+    }
+    (img.dimensions(), img.into_raw())
 }
 
 /// `cover`, for a picture from a README: nothing if it is too small to be a
@@ -378,6 +453,18 @@ mod tests {
         assert!(decode(&png(64, 64)).is_some());
         assert!(decode(&png(MAX_SIDE + 1, 1)).is_none());
         assert!(decode(b"<html>").is_none());
+    }
+
+    #[test]
+    fn the_large_picture_is_whole_and_fits_the_screen() {
+        let size = |w, h| whole(image::RgbaImage::new(w, h)).0;
+        assert_eq!(size(3840, 2160), (1920, 1080));
+        assert_eq!(size(1440, 1080), (1440, 1080), "not cut to 16:9");
+        assert_eq!(size(800, 450), (800, 450), "nor blown up");
+        assert_eq!(size(4000, 1000), (1920, 480));
+        let half = image::Rgba([200, 100, 0, 127]);
+        let ((w, h), px) = whole(image::RgbaImage::from_pixel(2, 1, half));
+        assert_eq!((w, h, &px[..4]), (2, 1, &[99, 49, 0, 255][..]));
     }
 
     #[test]

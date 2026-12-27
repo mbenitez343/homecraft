@@ -184,5 +184,7 @@
  "versions.pick": "¿Cuál quieres?",
  "detail.which_variant": "Homecraft no sabe qué variante tienes, así que no se actualizará sola. Elige la tuya en Variantes.",
  "detail.shots_hint": "Pulsa arriba para verlas",
- "sidebar.free": "{s} libres"
+ "sidebar.free": "{s} libres",
+ "detail.shot_hint": "Pulsa arriba para ampliarla",
+ "detail.shot_open": "OK para verla entera"
 }

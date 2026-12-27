@@ -111,6 +111,8 @@ pub struct Gfx {
     glyph_tex: GLuint,
     image_tex: GLuint,
     picture_tex: GLuint,
+    /// The picture that fills the screen, only while it is up: it is big.
+    large_tex: Option<GLuint>,
     offscreen: Option<(GLuint, GLuint)>,
     verts: Vec<f32>,
     gles: bool,
@@ -161,9 +163,10 @@ impl Gfx {
                 attribs,
                 u_screen: uniform(program, "u_screen"),
                 u_aa: uniform(program, "u_aa"),
-                glyph_tex: texture(GLYPH_ATLAS),
-                image_tex: texture(IMAGE_ATLAS),
-                picture_tex: texture(PICTURE_W),
+                glyph_tex: texture(GLYPH_ATLAS, GLYPH_ATLAS),
+                image_tex: texture(IMAGE_ATLAS, IMAGE_ATLAS),
+                picture_tex: texture(PICTURE_W, PICTURE_W),
+                large_tex: None,
                 program,
                 vbo,
                 vao,
@@ -187,7 +190,7 @@ impl Gfx {
     pub fn use_offscreen(&mut self, w: i32, h: i32) {
         // SAFETY: as above.
         unsafe {
-            let tex = texture(w.max(h));
+            let tex = texture(w.max(h), w.max(h));
             let mut fbo = 0;
             gl::GenFramebuffers(1, &mut fbo);
             gl::BindFramebuffer(gl::FRAMEBUFFER, fbo);
@@ -509,6 +512,36 @@ impl Gfx {
         );
     }
 
+    /// Put an opaque RGBA image of `w` × `h` where `large` draws it from.
+    pub fn upload_large(&mut self, w: i32, h: i32, rgba: &[u8]) {
+        assert_eq!(rgba.len(), (w * h * 4) as usize);
+        self.drop_large();
+        // SAFETY: a current context, as for everything here.
+        let tex = unsafe { texture(w, h) };
+        self.upload(tex, 0, 0, w, h, rgba);
+        self.large_tex = Some(tex);
+    }
+
+    pub fn drop_large(&mut self) {
+        if let Some(tex) = self.large_tex.take() {
+            // SAFETY: the texture is ours, and nothing pending samples it:
+            // `large` leaves nothing behind.
+            unsafe { gl::DeleteTextures(1, &tex) };
+        }
+    }
+
+    /// Draw the large picture into `r`. A batch of its own: it takes the place
+    /// of the small one for it.
+    pub fn large(&mut self, r: Rect, radius: f32, opacity: f32) {
+        let Some(tex) = self.large_tex else { return };
+        self.flush();
+        let small = std::mem::replace(&mut self.picture_tex, tex);
+        let c = Color(1.0, 1.0, 1.0, opacity);
+        self.quad(r, radius, 0.0, 4.0, [0.0, 0.0, 1.0, 1.0], c, c);
+        self.flush();
+        self.picture_tex = small;
+    }
+
     fn upload(&mut self, tex: GLuint, x: i32, y: i32, w: i32, h: i32, rgba: &[u8]) {
         if w == 0 || h == 0 {
             return;
@@ -554,7 +587,7 @@ impl Gfx {
     }
 }
 
-unsafe fn texture(size: i32) -> GLuint {
+unsafe fn texture(w: i32, h: i32) -> GLuint {
     let mut tex = 0;
     // SAFETY: called with a current context; a null data pointer allocates storage.
     unsafe {
@@ -572,13 +605,13 @@ unsafe fn texture(size: i32) -> GLuint {
             gl::TEXTURE_WRAP_T,
             gl::CLAMP_TO_EDGE as GLint,
         );
-        let zero = vec![0u8; (size * size * 4) as usize];
+        let zero = vec![0u8; (w * h * 4) as usize];
         gl::TexImage2D(
             gl::TEXTURE_2D,
             0,
             gl::RGBA as GLint,
-            size,
-            size,
+            w,
+            h,
             0,
             gl::RGBA,
             gl::UNSIGNED_BYTE,

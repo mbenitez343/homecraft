@@ -57,10 +57,20 @@ enum Press {
 
 impl App {
     pub(super) fn detail_key(&mut self, key: Key) -> Option<Action> {
-        if self.on_shot && self.open_shots() > 1 {
+        if self.full {
             match key {
                 Key::Left => self.change_shot(-1),
-                Key::Right | Key::Ok => self.change_shot(1),
+                Key::Right => self.change_shot(1),
+                Key::Ok | Key::Back | Key::Backspace => self.close_full(false),
+                Key::Up | Key::Down => {}
+            }
+            return None;
+        }
+        if self.on_shot && self.open_shots() > 0 {
+            match key {
+                Key::Left => self.change_shot(-1),
+                Key::Right => self.change_shot(1),
+                Key::Ok => self.open_full(),
                 Key::Down | Key::Back | Key::Backspace => self.on_shot = false,
                 Key::Up => {}
             }
@@ -69,7 +79,7 @@ impl App {
         self.on_shot = false;
         let mut buttons = self.buttons();
         match key {
-            Key::Up if self.shot_ready.is_some() && self.open_shots() > 1 && !self.confirming => {
+            Key::Up if self.shot_ready.is_some() && self.open_shots() > 0 && !self.confirming => {
                 self.on_shot = true;
             }
             Key::Left => self.button = self.button.saturating_sub(1),
@@ -114,6 +124,31 @@ impl App {
     pub(super) fn open_shots(&self) -> usize {
         let open = self.detail.as_ref().and_then(|id| self.catalog.get(id));
         open.map_or(0, |e| self.shots(e).0.len())
+    }
+
+    /// Fill the screen with the screenshot. It stays on that one.
+    pub(super) fn open_full(&mut self) {
+        if self.shot_ready.is_some() {
+            self.on_shot = true;
+            self.shot_by_hand = true;
+            self.full = true;
+            self.full_t.to = 1.0;
+        }
+    }
+
+    /// Back to the page: `at_once`, or shrinking into its place there.
+    pub(super) fn close_full(&mut self, at_once: bool) {
+        self.full = false;
+        self.full_t.to = 0.0;
+        if at_once {
+            self.full_t.v = 0.0;
+        }
+    }
+
+    /// The same screenshot has been up for a moment. Decoding the large ones
+    /// passed on the way to another would keep the TV busy for nothing.
+    pub(super) fn shot_settled(&self) -> bool {
+        matches!(&self.shot_ready, Some((_, t)) if self.now - t > 0.25)
     }
 
     /// Show the screenshot `step` places from this one, and leave it there.
@@ -497,17 +532,78 @@ impl App {
             self.draw_versions(gfx, fonts, area, &e, t);
         } else {
             let shown = self.shot_now(icons, &e);
-            if shown.as_ref().is_some_and(|s| s.of > 1) && self.shot_ready.is_some() {
-                let r = shot_rect(panel);
-                let half = r.w / 2.0;
-                let left = Rect::new(r.x, r.y, half, r.h);
-                self.hits.push((left, Hit::Shot(-1)));
-                let right = Rect::new(r.x + half, r.y, half, r.h);
-                self.hits.push((right, Hit::Shot(1)));
+            if let Some(s) = &shown
+                && self.shot_ready.is_some()
+            {
+                self.shot_hits(shot_rect(panel), s.of, 80.0);
             }
             self.draw_description(gfx, fonts, &e, shown, panel, t);
         }
         self.draw_detail_footer(gfx, fonts, &e, panel, t);
+    }
+
+    /// What the pointer can do on a screenshot in `r`, one `of` so many: change
+    /// it at the sides, and fill the screen or leave it in the middle.
+    fn shot_hits(&mut self, r: Rect, of: usize, side: f32) {
+        self.hits.push((r, Hit::ShotFull));
+        if of > 1 {
+            let left = Rect::new(r.x, r.y, side, r.h);
+            self.hits.push((left, Hit::Shot(-1)));
+            let right = Rect::new(r.x + r.w - side, r.y, side, r.h);
+            self.hits.push((right, Hit::Shot(1)));
+        }
+    }
+
+    /// The screenshot over everything, growing out of its place on the page.
+    pub(super) fn draw_full(&mut self, gfx: &mut Gfx, fonts: &mut Fonts, icons: &mut dyn Icons) {
+        let t = self.full_t.v;
+        if t == 0.0 {
+            if !self.full {
+                icons.close_large();
+            }
+            return;
+        }
+        let open = self.detail.as_ref().and_then(|id| self.catalog.get(id));
+        let (shots, from_readme) = open.map_or((Vec::new(), false), |e| self.shots(e));
+        let screen = Rect::new(0.0, 0.0, W, H);
+        let at = self.shot % shots.len().max(1);
+        let Some(shot) = shots.get(at) else {
+            return self.close_full(true);
+        };
+        gfx.rect(screen, 0.0, Color(0.0, 0.0, 0.0, t));
+        let place = shot_rect(Rect::new(230.0, 110.0, 1460.0, 860.0));
+        let radius = 18.0 * (1.0 - t);
+        // The small one first, and the large one over it when it is there: whole,
+        // where the small one is cut to the shape of its place.
+        let here = matches!(&self.shot_ready, Some((u, _)) if *u == shot.url);
+        let large = (here && self.shot_settled())
+            .then(|| icons.large(&shot.url, from_readme))
+            .flatten();
+        match large {
+            Some((w, h)) => {
+                let k = (W / w).min(H / h);
+                let (w, h) = (w * k, h * k);
+                let whole = Rect::new((W - w) / 2.0, (H - h) / 2.0, w, h);
+                gfx.large(place.lerp(&whole, t), radius, 1.0);
+            }
+            None => gfx.picture(place.lerp(&screen, t), radius, 1.0),
+        }
+        if shots.len() > 1 {
+            let label = format!("‹   {}/{}   ›", at + 1, shots.len());
+            let w = fonts.measure(&label, 20.0, Weight::Semibold) + 48.0;
+            let b = Rect::new((W - w) / 2.0, H - 76.0, w, 44.0);
+            gfx.rect(b, 22.0, Color(0.0, 0.0, 0.0, 0.6 * t));
+            let white = Color(1.0, 1.0, 1.0, 0.9 * t);
+            let (x, y) = (b.x + 24.0, b.y + 10.0);
+            fonts.draw(gfx, &label, x, y, 20.0, Weight::Semibold, white);
+        }
+        let of = shots.len();
+        // Nothing under it takes a click, not even while it opens or closes.
+        self.hits.clear();
+        self.hits.push((screen, Hit::Panel));
+        if self.full {
+            self.shot_hits(screen, of, 240.0);
+        }
     }
 
     /// Ask for the screenshot whose turn it is. Those that cannot be shown leave
@@ -687,8 +783,11 @@ impl App {
                 gfx.picture(r, 18.0, t * self.shot_fade.v);
             }
             let several = n > 1 && self.shot_ready.is_some();
-            if several && self.on_shot {
+            let here = self.shot_ready.is_some();
+            if here && self.on_shot {
                 gfx.outline(r.inflate(5.0), 23.0, 4.0, fade(self.pal.ring));
+            }
+            if several && self.on_shot {
                 for (x, arrow) in [(r.x + 14.0, "‹"), (r.x + r.w - 54.0, "›")] {
                     let b = Rect::new(x, r.y + r.h / 2.0 - 20.0, 40.0, 40.0);
                     gfx.rect(b, 20.0, Color(0.0, 0.0, 0.0, 0.6 * t));
@@ -699,8 +798,12 @@ impl App {
                 }
             }
             let mut label_w = sw;
-            if several && !self.on_shot {
-                let hint = self.strings.get("detail.shots_hint");
+            if here {
+                let hint = self.strings.get(match (self.on_shot, several) {
+                    (true, _) => "detail.shot_open",
+                    (_, true) => "detail.shots_hint",
+                    _ => "detail.shot_hint",
+                });
                 let w = fonts.measure(hint, 17.0, Weight::Regular);
                 let (x, y) = (r.x + sw - w, r.y + sh + 12.0);
                 fonts.draw(gfx, hint, x, y, 17.0, Weight::Regular, fade(self.pal.faint));
@@ -1055,6 +1158,41 @@ mod tests {
         app.hits = vec![(Rect::new(0.0, 0.0, 10.0, 10.0), Hit::Shot(1))];
         app.pointer_click(5.0, 5.0);
         assert_eq!(at(&mut app, &mut icons), Some(0));
+    }
+
+    #[test]
+    fn a_screenshot_fills_the_screen_and_back_returns_to_the_page() {
+        let mut app = page("a.b", &[("https://r/x.json", "1.0")]);
+        app.set_readme_pictures("a.b", vec!["one".into(), "two".into()]);
+        let e = app.entry("a.b").unwrap().clone();
+        let mut icons = Slow {
+            loaded: vec!["one".into(), "two".into()],
+            ..Slow::default()
+        };
+        app.shot_now(&mut icons, &e);
+        app.key(Key::Up);
+        app.key(Key::Ok);
+        assert!(app.full);
+        // The large one waits for the person to stop at one.
+        assert!(!app.shot_settled() && app.update(0.1));
+        app.key(Key::Right);
+        assert_eq!((app.shot, app.full), (1, true));
+        app.now += 60.0;
+        app.update(0.0);
+        assert_eq!(app.shot, 1, "it does not move on by itself");
+        app.key(Key::Back);
+        assert!(!app.full && app.on_shot);
+        assert_eq!(app.detail_id(), Some("a.b"), "the page is still there");
+        // With the pointer: in by the middle, and out the same way.
+        app.hits = vec![(Rect::new(0.0, 0.0, 10.0, 10.0), Hit::ShotFull)];
+        app.pointer_click(5.0, 5.0);
+        assert!(app.full);
+        app.pointer_click(5.0, 5.0);
+        assert!(!app.full);
+        // The page going away takes it along.
+        app.pointer_click(5.0, 5.0);
+        app.set_catalog(Catalog::default());
+        assert!(!app.full && app.full_t.v == 0.0);
     }
 
     #[test]

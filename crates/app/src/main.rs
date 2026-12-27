@@ -88,7 +88,7 @@ fn run(args: Args) -> Result<(), String> {
     let mut dirty = true;
     loop {
         // Nothing moving: sleep until an event, but wake to pick up workers' results.
-        let animating = dirty || st.app.update(0.0) || icons.busy();
+        let animating = dirty || st.app.update(0.0) || icons.busy() || keyboard.waiting();
         let first = next_event(&mut pump, if animating { 0 } else { 250 });
         for ev in first
             .into_iter()
@@ -98,7 +98,7 @@ fn run(args: Args) -> Result<(), String> {
             if is_exit(&ev) {
                 return Ok(());
             }
-            if !keyboard.allows(&ev, &st.app) {
+            if !keyboard.allows(&ev, &mut st.app) {
                 continue;
             }
             match input(&mut st.app, &mut presses, ev, window.size()) {
@@ -321,15 +321,36 @@ impl Keyboard {
     }
 
     /// An event is on its way to the app. Returns whether it should get there.
-    fn allows(&mut self, ev: &Event, app: &App) -> bool {
+    fn allows(&mut self, ev: &Event, app: &mut App) -> bool {
+        if !TV {
+            return true;
+        }
+        let now = Instant::now();
         match ev {
-            Event::TextInput { text, .. } if TV => {
-                self.typing.last = Some(Instant::now());
-                // The remote's number keys are text too, and no search.
-                app.typing() || text.chars().all(char::is_alphabetic)
+            Event::KeyDown {
+                keycode: Some(k),
+                keymod,
+                ..
+            } => {
+                if let Some(letter) = letter_of(*k, *keymod)
+                    && let Some(before) = self.typing.pressed(letter, now)
+                {
+                    type_on_tv(app, &before);
+                }
+                true
+            }
+            Event::TextInput { text, .. } => {
+                self.typing.text(now);
+                type_on_tv(app, text);
+                false
             }
             _ => true,
         }
+    }
+
+    /// A key waits to see whether its text comes.
+    fn waiting(&self) -> bool {
+        self.typing.key.is_some()
     }
 
     /// Returns true if the UI changed.
@@ -337,11 +358,13 @@ impl Keyboard {
         if !TV {
             return false;
         }
+        let now = Instant::now();
         let was = app.typing();
-        match self
-            .typing
-            .step(Instant::now(), self.input.is_active(), app)
-        {
+        let letter = self.typing.due(now);
+        if let Some(letter) = &letter {
+            type_on_tv(app, letter);
+        }
+        match self.typing.step(now, self.input.is_active(), app) {
             Panel::Open => self.input.start(),
             Panel::Close => self.input.stop(),
             Panel::Leave => {}
@@ -355,8 +378,40 @@ impl Keyboard {
                 sdl2::sys::SDL_EventState(text, sdl2::sys::SDL_ENABLE as i32);
             }
         }
-        was != app.typing()
+        letter.is_some() || was != app.typing()
     }
+}
+
+/// Text from a keyboard on the TV. The remote's number keys are text too, and
+/// they must not start a search.
+fn type_on_tv(app: &mut App, text: &str) {
+    if app.typing() || text.chars().all(char::is_alphabetic) {
+        app.text_input(text);
+    }
+}
+
+/// What `k` writes on a US keyboard, for a TV that does not say.
+fn letter_of(k: Keycode, held: Mod) -> Option<String> {
+    let c = u8::try_from(i32::from(k)).ok()?;
+    if !(b' '..127).contains(&c) {
+        return None;
+    }
+    let other = Mod::LCTRLMOD | Mod::RCTRLMOD | Mod::LALTMOD | Mod::LGUIMOD | Mod::RGUIMOD;
+    if held.intersects(other) {
+        return None;
+    }
+    let shift = held.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+    let mut c = c as char;
+    if c.is_ascii_alphabetic() {
+        if shift != held.contains(Mod::CAPSMOD) {
+            c = c.to_ascii_uppercase();
+        }
+    } else if shift {
+        let plain = "1234567890-=[]\\;',./`";
+        let shifted = b"!@#$%^&*()_+{}|:\"<>?~";
+        c = plain.find(c).map_or(c, |i| shifted[i] as char);
+    }
+    Some(c.to_string())
 }
 
 /// What to do with the TV's on-screen keyboard.
@@ -376,14 +431,44 @@ struct Typing {
     panel: bool,
     /// The app has a field open, as of the last step.
     field: bool,
-    /// When the last text arrived.
+    /// When the last text, or the last key that writes, arrived.
     last: Option<Instant>,
+    /// The letter of a key whose text has not come, and until when it may. Some
+    /// TVs do not tell SDL what the keys write: then there is only the key.
+    key: Option<(String, Instant)>,
 }
 
 impl Typing {
     /// How close to a letter the on-screen keyboard has to go away, for the
     /// letter to be the reason.
     const AT_ONCE: Duration = Duration::from_millis(500);
+    /// How long the on-screen keyboard may take to write the letter of a key
+    /// itself. Without it, the text comes along with the key or not at all.
+    const TEXT_LATE: Duration = Duration::from_millis(150);
+
+    /// A key that writes `letter`. Returns the one before, if its text never came.
+    fn pressed(&mut self, letter: String, now: Instant) -> Option<String> {
+        self.last = Some(now);
+        let until = if self.panel {
+            now + Self::TEXT_LATE
+        } else {
+            now
+        };
+        self.key.replace((letter, until)).map(|(before, _)| before)
+    }
+
+    /// Text arrived: the key needs nothing more.
+    fn text(&mut self, now: Instant) {
+        self.last = Some(now);
+        self.key = None;
+    }
+
+    /// The letter of a key whose text is not going to come.
+    fn due(&mut self, now: Instant) -> Option<String> {
+        self.key
+            .take_if(|(_, until)| *until <= now)
+            .map(|(letter, _)| letter)
+    }
 
     /// `active` is false when SDL-webOS has turned text off: its keyboard went
     /// away, without always sending a key for it.
@@ -561,6 +646,73 @@ mod tests {
         assert!(!app.typing());
         let now = letter(&mut t, &mut app, "i");
         assert_eq!(t.step(now, true, &mut app), Panel::Leave);
+        assert!(app.typing());
+    }
+
+    /// A TV that sends the keys and not their text (webOS gives SDL no keymap).
+    /// Its own keyboard writes the first letter, and then hides.
+    #[test]
+    fn keys_without_text_write_their_letter_once() {
+        let mut app = App::new(Strings::new("en"));
+        let mut t = Typing::default();
+        let mut now = Instant::now();
+        app.start_search();
+        assert_eq!(t.step(now, true, &mut app), Panel::Open);
+        // The key, and its text a little later from the on-screen keyboard.
+        now += Duration::from_secs(1);
+        assert_eq!(t.pressed("n".into(), now), None);
+        assert_eq!(t.due(now), None, "its text may still come");
+        assert_eq!(t.step(now, false, &mut app), Panel::Leave);
+        assert!(app.typing());
+        t.text(now + Duration::from_millis(40));
+        assert_eq!(t.due(now + Duration::from_secs(1)), None, "not twice");
+        // From then on only keys: each writes at once.
+        for l in ["u", "v"] {
+            now += Duration::from_secs(1);
+            assert_eq!(t.pressed(l.into(), now), None);
+            assert_eq!(t.due(now).as_deref(), Some(l));
+        }
+        // Two keys at a time, before anybody asks.
+        assert_eq!(t.pressed("i".into(), now), None);
+        assert_eq!(t.pressed("o".into(), now).as_deref(), Some("i"));
+        // The first letter does not get lost if nobody writes it.
+        let mut t = Typing {
+            panel: true,
+            ..Typing::default()
+        };
+        t.pressed("x".into(), now);
+        assert_eq!(t.due(now + Typing::TEXT_LATE).as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn keys_write_what_a_us_keyboard_says() {
+        let w = |k, m| letter_of(k, m).unwrap_or_default();
+        assert_eq!(w(Keycode::N, Mod::empty()), "n");
+        assert_eq!(w(Keycode::N, Mod::LSHIFTMOD), "N");
+        assert_eq!(w(Keycode::N, Mod::CAPSMOD), "N");
+        assert_eq!(w(Keycode::N, Mod::CAPSMOD | Mod::RSHIFTMOD), "n");
+        assert_eq!(w(Keycode::Semicolon, Mod::LSHIFTMOD), ":");
+        assert_eq!(w(Keycode::Slash, Mod::NUMMOD), "/");
+        assert_eq!(w(Keycode::Space, Mod::empty()), " ");
+        for (k, m) in [
+            (Keycode::N, Mod::LCTRLMOD),
+            (Keycode::Return, Mod::empty()),
+            (Keycode::Backspace, Mod::empty()),
+            (Keycode::Up, Mod::empty()),
+            (Keycode::AcBack, Mod::empty()),
+        ] {
+            assert_eq!(letter_of(k, m), None);
+        }
+    }
+
+    #[test]
+    fn a_remotes_numbers_do_not_start_a_search() {
+        let mut app = App::new(Strings::new("en"));
+        type_on_tv(&mut app, "5");
+        assert!(!app.typing());
+        type_on_tv(&mut app, "k");
+        assert!(app.typing());
+        type_on_tv(&mut app, "5");
         assert!(app.typing());
     }
 
