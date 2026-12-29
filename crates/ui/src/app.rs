@@ -13,6 +13,7 @@
 mod add;
 mod detail;
 mod grid;
+mod language;
 mod settings;
 mod sidebar;
 mod sort;
@@ -23,6 +24,7 @@ use add::AddPanel;
 pub use add::Link;
 use detail::VersionList;
 pub use homecraft_core::config::SourceKey;
+use language::LanguagePanel;
 use settings::SettingsPage;
 pub use settings::{SettingsView, SourceState, SourceView};
 use sort::SortPanel;
@@ -150,6 +152,8 @@ enum Focus {
     Header,
     /// The list orders, under their button.
     Sort,
+    /// The list of languages, over the settings page.
+    Language,
     /// The list of pending updates, over the grid.
     Updates,
     Detail,
@@ -195,6 +199,8 @@ pub struct App {
     pub status: Option<String>,
     /// Bytes free for apps, and how many there are in all, when known.
     pub space: Option<(u64, u64)>,
+    /// Releases of this day (`YYYY-MM-DD`) or later are new.
+    pub new_since: String,
     /// Release dates are being read, for the order by date.
     pub reading_dates: bool,
     /// Corner badge, e.g. "Preview" on the desktop build.
@@ -246,6 +252,7 @@ pub struct App {
     header_index: usize,
     updates: UpdatesPanel,
     sort: SortPanel,
+    language: LanguagePanel,
     add: AddPanel,
     /// A reload is running.
     checking: bool,
@@ -307,6 +314,7 @@ enum Hit {
     Header(usize),
     Update(usize),
     Sort(usize),
+    Language(usize),
     AddButton(usize),
     /// Inside a panel but on nothing: must not count as the backdrop.
     Panel,
@@ -334,6 +342,7 @@ impl App {
             toast: None,
             status: None,
             space: None,
+            new_since: String::new(),
             reading_dates: false,
             badge: None,
             hits: Vec::new(),
@@ -347,6 +356,7 @@ impl App {
             header_index: 0,
             updates: UpdatesPanel::default(),
             sort: SortPanel::default(),
+            language: LanguagePanel::default(),
             add: AddPanel::default(),
             checking: false,
             checked_at: None,
@@ -376,9 +386,15 @@ impl App {
 
     /// Replace the catalog, keeping the focused app focused if it is still listed.
     pub fn set_catalog(&mut self, catalog: Catalog) {
+        // At the start of a list sorted by a figure, it stays there: figures
+        // arrive late and move the cards.
+        let at_start = self.grid_index == 0
+            && self.focus != Focus::Detail
+            && !matches!(self.view.order, Order::Name | Order::Installed);
         let focused = self
             .visible()
             .get(self.grid_index)
+            .filter(|_| !at_start)
             .map(|e| e.package.id.clone());
         let row = self.version_row();
         self.catalog = catalog;
@@ -535,13 +551,59 @@ impl App {
 
     /// Release dates (`YYYY-MM-DD`) by app id and version.
     pub fn add_release_dates(&mut self, dates: Vec<((String, String), String)>) {
-        self.release_dates.extend(dates);
+        let focused = self.visible().get(self.grid_index).map(|e| &e.package.id);
+        let focused = focused.filter(|_| self.grid_index > 0).cloned();
+        self.learn_dates(dates);
         if self.view.order == Order::Date {
-            self.sort_catalog();
+            self.sort_entries();
+        }
+        if let Some(id) = focused {
+            let now = self.visible().iter().position(|e| e.package.id == id);
+            self.grid_index = now.unwrap_or(0);
+        }
+    }
+
+    /// The new apps have a row of their own in the sidebar, which may come with
+    /// these dates: the row that was selected stays so.
+    fn learn_dates(&mut self, dates: Vec<((String, String), String)>) {
+        let row = self.rows().get(self.sidebar_index).copied();
+        self.release_dates.extend(dates);
+        let same = |r: &Row| match (r, row) {
+            (Row::Filter(a, _), Some(Row::Filter(b, _))) => *a == b,
+            (r, row) => Some(*r) == row,
+        };
+        if let Some(i) = self.rows().iter().position(same) {
+            self.sidebar_index = i;
+        }
+    }
+
+    /// The apps with a version released lately, the latest first.
+    fn new_apps(&self) -> Vec<&Entry> {
+        let day = |e: &Entry| release_date(&self.release_dates, e);
+        let mut list = self.catalog.list(Filter::New, "");
+        list.retain(|e| day(e).is_some_and(|d| d >= self.new_since.as_str()));
+        list.sort_by_key(|e| std::cmp::Reverse(day(e)));
+        list
+    }
+
+    /// Whether the list on screen is that one.
+    fn listing_new(&self) -> bool {
+        self.filter == Filter::New && self.query.trim().is_empty()
+    }
+
+    /// What the cards of the list on screen show: what it is sorted by.
+    fn shown_order(&self) -> Order {
+        if self.listing_new() {
+            Order::Date
+        } else {
+            self.view.order
         }
     }
 
     fn visible(&self) -> Vec<&Entry> {
+        if self.listing_new() {
+            return self.new_apps();
+        }
         let mut list = if self.query.trim().is_empty() {
             self.catalog.list(self.filter, "")
         } else {
@@ -563,11 +625,12 @@ impl App {
     }
 
     fn rows(&self) -> Vec<Row> {
-        let mut rows = vec![
-            Row::Search,
-            Row::Filter(Filter::All, self.catalog.len()),
-            Row::Header("filter.categories"),
-        ];
+        let mut rows = vec![Row::Search, Row::Filter(Filter::All, self.catalog.len())];
+        let new = self.new_apps().len();
+        if new > 0 {
+            rows.push(Row::Filter(Filter::New, new));
+        }
+        rows.push(Row::Header("filter.categories"));
         for (c, n) in self.catalog.categories() {
             rows.push(Row::Filter(Filter::Category(c), n));
         }
@@ -588,6 +651,7 @@ impl App {
     fn filter_title(&self, f: Filter) -> &str {
         self.strings.get(match f {
             Filter::All => "filter.all",
+            Filter::New => "filter.new",
             Filter::Category(c) => category_key(c),
             Filter::Other => "filter.other",
             Filter::Installed => "filter.installed",
@@ -661,7 +725,7 @@ impl App {
     /// When `version` of `id` was released (`YYYY-MM-DD`) and its notes.
     pub fn set_release_info(&mut self, id: &str, version: &str, date: String, notes: String) {
         let key = (id.to_owned(), version.to_owned());
-        self.release_dates.insert(key.clone(), date);
+        self.learn_dates(vec![(key.clone(), date)]);
         if !notes.is_empty() {
             self.release_notes.insert(key, notes);
         }
@@ -696,6 +760,7 @@ impl App {
     /// Put the cursor in the search field, wherever the focus was.
     pub fn start_search(&mut self) {
         self.sort.t.to = 0.0;
+        self.language.t.to = 0.0;
         self.updates.t.to = 0.0;
         let rows = self.rows();
         self.select_row(0, &rows);
@@ -789,6 +854,7 @@ impl App {
             Focus::Header => self.header_key(key),
             Focus::Updates => self.updates_key(key),
             Focus::Sort => self.sort_key(key),
+            Focus::Language => self.language_key(key),
             Focus::Add => self.add_key(key),
             Focus::Search => self.search_key(key),
             Focus::Sidebar => self.sidebar_key(key),
@@ -938,6 +1004,7 @@ impl App {
             Some(Hit::Panel) if self.focus == Focus::Detail => self.on_shot = false,
             Some(Hit::Version(i)) => self.pick_version(i),
             Some(Hit::Sort(i)) => self.sort.index = i,
+            Some(Hit::Language(i)) => self.language.index = i,
             _ => {}
         }
     }
@@ -998,6 +1065,10 @@ impl App {
                 self.close_sort();
                 None
             }
+            Hit::Backdrop if self.focus == Focus::Language => {
+                self.close_languages();
+                None
+            }
             Hit::Backdrop if self.focus == Focus::Updates => {
                 self.close_updates();
                 None
@@ -1013,6 +1084,7 @@ impl App {
             }
             Hit::Update(i) => self.updates_click(i),
             Hit::Sort(i) => self.sort_click(i),
+            Hit::Language(i) => self.language_click(i),
             Hit::AddButton(i) => self.add_click(i),
         }
     }
@@ -1025,7 +1097,10 @@ impl App {
         }
         self.wake();
         self.follow = false;
-        if matches!(self.focus, Focus::Updates | Focus::Detail | Focus::Sort) {
+        if matches!(
+            self.focus,
+            Focus::Updates | Focus::Detail | Focus::Sort | Focus::Language
+        ) {
             // Lists the focus scrolls: one step per whole notch.
             if dy.signum() != self.wheel_rest.signum() {
                 self.wheel_rest = 0.0;
@@ -1086,6 +1161,7 @@ impl App {
         moving |= self.dim.step(dt, 1.5);
         moving |= self.updates.t.step(dt, 16.0);
         moving |= self.sort.t.step(dt, 16.0);
+        moving |= self.language.t.step(dt, 16.0);
         moving |= self.updates.scroll.step(dt, 14.0);
         moving |= self.add.t.step(dt, 16.0);
         moving |= self.shot_fade.step(dt, 8.0);
@@ -1161,6 +1237,9 @@ impl App {
         }
         if self.sort.t.v > 0.0 {
             self.draw_sort(gfx, fonts);
+        }
+        if self.language.t.v > 0.0 {
+            self.draw_languages(gfx, fonts);
         }
         if self.updates.t.v > 0.0 {
             self.draw_updates(gfx, fonts, icons);

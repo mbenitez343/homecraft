@@ -1,6 +1,7 @@
 {
  "app.tagline": "Homebrew catalog",
  "filter.all": "All",
+ "filter.new": "New",
  "filter.other": "Other",
  "filter.installed": "Installed",
  "filter.updates": "Updates",

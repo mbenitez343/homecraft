@@ -34,7 +34,7 @@ pub struct Package {
     pub category: Option<Category>,
     /// What tells this package from another build of the same app, `1080p`.
     pub variant: Option<String>,
-    /// Only the central repository counts these.
+    /// Only the central repository says these; the app looks up the rest.
     pub downloads: Option<u64>,
     pub stars: Option<u64>,
 }

@@ -7,7 +7,6 @@ use super::State;
 use super::jobs::Job;
 use crate::http::{FetchError, Http};
 use crate::repos::{self, Builds};
-use homecraft_core::order::Order;
 use homecraft_core::repo::Manifest;
 use homecraft_core::source::{self, FeedEntry, Project};
 use homecraft_core::url;
@@ -247,13 +246,10 @@ impl State {
         });
     }
 
-    /// Sorted by date, find out the dates not known yet. A date does not change,
+    /// Find out the release dates not known yet. A date does not change,
     /// so a feed saved in another run is good enough if it has the version; the
     /// network is for the rest, once per load of the sources (`network`).
     pub(super) fn ask_dates(&mut self, network: bool) {
-        if self.app.order() != Order::Date {
-            return;
-        }
         let network = network && self.releases.dates_of_load != self.generation;
         let mut projects: Vec<(Project, Vec<Offer>)> = Vec::new();
         for e in self.app.catalog().entries() {

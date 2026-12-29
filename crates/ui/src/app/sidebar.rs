@@ -135,7 +135,7 @@ impl App {
                     y += 14.0;
                     fonts.draw(
                         gfx,
-                        &self.strings.get(key).to_uppercase(),
+                        &self.strings.upper(self.strings.get(key)),
                         m + 24.0,
                         y,
                         15.0,

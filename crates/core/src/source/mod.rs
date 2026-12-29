@@ -5,10 +5,12 @@
 //! Only parsing lives here; fetching is the app's job.
 
 mod feed;
+mod figures;
 mod readme;
 mod release;
 
 pub use feed::{FeedEntry, parse_release_feed, release_entry};
+pub use figures::{Counts, parse_counts, parse_released, parse_stars, stars_search};
 pub use readme::readme_pictures;
 pub use release::{
     Asset, ProjectInfo, Release, file_of_build, find_checksum, ipk_id_version, package_from_ipk,

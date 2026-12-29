@@ -157,6 +157,38 @@ impl Http {
         self.request(url, false, |_| Ok(())).map(|(_, got)| got)
     }
 
+    /// How long the file at `url` is, without downloading it. `sha256` is what
+    /// it has to be, so an answer is good for ever.
+    pub fn length(&self, url: &str, sha256: &str) -> Option<u64> {
+        let key = format!("length:{sha256}");
+        if let Some((body, _)) = self.cached(&key) {
+            return String::from_utf8(body).ok()?.parse().ok();
+        }
+        if self.overtaken() {
+            return None;
+        }
+        let resp = self
+            .agent
+            .as_ref()?
+            .head(url)
+            .config()
+            .https_only(url.starts_with("https://"))
+            .build()
+            .call()
+            .ok()?;
+        let length = resp.headers().get("content-length")?.to_str().ok()?;
+        let length: u64 = length.parse().ok().filter(|n| *n > 0)?;
+        self.store(&key, length.to_string().as_bytes(), None, None);
+        Some(length)
+    }
+
+    /// Whether this belongs to a load that a newer one replaced.
+    fn overtaken(&self) -> bool {
+        self.load
+            .as_ref()
+            .is_some_and(|(newest, mine)| newest.load(Ordering::Relaxed) != *mine)
+    }
+
     fn request<T>(
         &self,
         url: &str,
@@ -181,6 +213,8 @@ impl Http {
             return saved(false).ok_or(FetchError::NotCached);
         };
         let api = is_api(url);
+        // Searches have a quota of their own.
+        let search = url.starts_with("https://api.github.com/search/");
         if api {
             let fresh = meta
                 .as_ref()
@@ -190,14 +224,12 @@ impl Http {
             if fresh {
                 return saved(false).ok_or(FetchError::NotCached);
             }
-            if self.rate_limited() {
+            if self.rate_limited() && !search {
                 return saved(true).ok_or(FetchError::RateLimited);
             }
         }
 
-        if let Some((newest, mine)) = &self.load
-            && newest.load(Ordering::Relaxed) != *mine
-        {
+        if self.overtaken() {
             return Err(FetchError::Other("a newer load took over".into()));
         }
         // The hashes that vouch for a download travel in these answers: an
@@ -234,7 +266,9 @@ impl Http {
                         FetchError::NotFound
                     }
                     ureq::Error::StatusCode(403 | 429) if api => {
-                        self.rate_limited.store(true, Ordering::Relaxed);
+                        if !search {
+                            self.rate_limited.store(true, Ordering::Relaxed);
+                        }
                         FetchError::RateLimited
                     }
                     e => FetchError::Other(e.to_string()),
@@ -495,6 +529,17 @@ mod tests {
         std::fs::write(http.paths(real).0, b"[").unwrap();
         assert!(http.get(real).is_err());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_length_of_a_file_is_asked_once() {
+        let (url, seen) = server(vec![("200 OK", "a", "12345")]);
+        let http = Http::live(cache("length"));
+        assert_eq!(http.length(&url, "aa"), Some(5));
+        assert_eq!(http.length(&url, "aa"), Some(5), "the server hung up");
+        assert_eq!(http.cache_only().length(&url, "aa"), Some(5));
+        assert_eq!(http.length(&url, "bb"), None, "another file");
+        assert!(seen.lock().unwrap()[0].starts_with("HEAD "));
     }
 
     #[test]

@@ -33,7 +33,11 @@ const NOTES_H: f32 = 200.0;
 impl App {
     pub(super) fn header_buttons(&self) -> Vec<HeaderButton> {
         let n = self.catalog.update_count();
-        let mut v = vec![HeaderButton::Sort];
+        // The new apps have an order of their own.
+        let mut v = Vec::new();
+        if !self.listing_new() {
+            v.push(HeaderButton::Sort);
+        }
         if n > 0 {
             v.push(HeaderButton::Updates(n));
         }
@@ -354,7 +358,9 @@ impl App {
             return;
         };
         let v = e.available_version().unwrap_or("");
-        let title = self.strings.fmt("detail.notes", &[("v", v)]).to_uppercase();
+        let title = self
+            .strings
+            .upper(&self.strings.fmt("detail.notes", &[("v", v)]));
         fonts.draw(
             gfx,
             &title,

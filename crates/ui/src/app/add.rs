@@ -47,6 +47,7 @@ impl App {
         self.close_detail();
         self.updates.t.to = 0.0;
         self.sort.t.to = 0.0;
+        self.language.t.to = 0.0;
         self.open_settings();
         self.settings.index = 1; // the "Add" row, under the panel
         self.add.incoming = Some(url);

@@ -278,10 +278,10 @@ impl App {
         // Beside the icon, from its bottom line up: the size, and what the list is
         // sorted by when that is something else.
         let size = Order::Size.figure(e, None).map(size_text);
-        let sorted = Some(self.view.order).filter(|o| *o != Order::Size);
+        let sorted = Some(self.shown_order()).filter(|o| *o != Order::Size);
         let sorted = sorted.and_then(|_| self.figure_text(e));
         let mut y = ir.y + ir.h - 20.0;
-        let mark = match self.view.order {
+        let mark = match self.shown_order() {
             Order::Stars => Some(Mark::Star),
             Order::Downloads => Some(Mark::Download),
             _ => None,

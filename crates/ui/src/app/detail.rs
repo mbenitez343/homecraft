@@ -278,8 +278,10 @@ impl App {
         let title = match (v.asking.is_some(), variants.is_empty()) {
             (true, _) if own => self.strings.get("versions.which").to_owned(),
             (true, _) => self.strings.get("versions.pick").to_owned(),
-            (_, true) => self.strings.get("versions.title").to_uppercase(),
-            _ => self.strings.get("versions.title_variants").to_uppercase(),
+            (_, true) => self.strings.upper(self.strings.get("versions.title")),
+            _ => self
+                .strings
+                .upper(self.strings.get("versions.title_variants")),
         };
         fonts.draw(
             gfx,
@@ -737,7 +739,6 @@ impl App {
                 }),
             ) + 28.0;
         }
-        // Only the central repository counts these.
         for (mark, n) in [(Mark::Star, p.stars), (Mark::Download, p.downloads)] {
             let Some(n) = n.filter(|n| *n > 0) else {
                 continue;
@@ -853,7 +854,9 @@ impl App {
             y += 24.0;
             fonts.draw(
                 gfx,
-                &self.strings.fmt("detail.notes", &[("v", v)]).to_uppercase(),
+                &self
+                    .strings
+                    .upper(&self.strings.fmt("detail.notes", &[("v", v)])),
                 panel.x + 72.0,
                 y,
                 16.0,

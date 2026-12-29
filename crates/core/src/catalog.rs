@@ -9,7 +9,7 @@ use crate::version;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
-fn project_of(source_url: &str, p: &Package) -> Option<Project> {
+pub fn project_of(source_url: &str, p: &Package) -> Option<Project> {
     source::project(source_url)
         .or_else(|| source::project(p.manifest.as_ref()?.source_url.as_deref()?))
 }
@@ -181,6 +181,8 @@ pub const HOMEBREW_CHANNEL: &str = "org.webosbrew.hbchannel";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Filter {
     All,
+    /// Released lately. When, only the app knows: `list` gives them all.
+    New,
     Category(Category),
     /// Packages no map knows a category for.
     Other,
@@ -395,7 +397,7 @@ impl Catalog {
         self.entries
             .iter()
             .filter(|e| match filter {
-                Filter::All => true,
+                Filter::All | Filter::New => true,
                 Filter::Category(c) => e.category == Some(c),
                 Filter::Other => e.category.is_none(),
                 Filter::Installed => e.installed.is_some(),

@@ -32,6 +32,46 @@ pub const LANGUAGES: &[Language] = &[
         name: "Español",
         json: include_str!("../../../assets/i18n/es.json"),
     },
+    Language {
+        code: "de",
+        name: "Deutsch",
+        json: include_str!("../../../assets/i18n/de.json"),
+    },
+    Language {
+        code: "fr",
+        name: "Français",
+        json: include_str!("../../../assets/i18n/fr.json"),
+    },
+    Language {
+        code: "it",
+        name: "Italiano",
+        json: include_str!("../../../assets/i18n/it.json"),
+    },
+    Language {
+        code: "pt",
+        name: "Português (Brasil)",
+        json: include_str!("../../../assets/i18n/pt.json"),
+    },
+    Language {
+        code: "nl",
+        name: "Nederlands",
+        json: include_str!("../../../assets/i18n/nl.json"),
+    },
+    Language {
+        code: "pl",
+        name: "Polski",
+        json: include_str!("../../../assets/i18n/pl.json"),
+    },
+    Language {
+        code: "tr",
+        name: "Türkçe",
+        json: include_str!("../../../assets/i18n/tr.json"),
+    },
+    Language {
+        code: "ru",
+        name: "Русский",
+        json: include_str!("../../../assets/i18n/ru.json"),
+    },
 ];
 
 pub struct Language {
@@ -69,6 +109,15 @@ impl Strings {
             s = s.replace(&format!("{{{k}}}"), v);
         }
         s
+    }
+
+    /// `text` in capitals, for headings. Turkish has a dotted capital İ.
+    pub fn upper(&self, text: &str) -> String {
+        if self.get("add.page_lang") == "tr" {
+            text.replace('i', "İ").to_uppercase()
+        } else {
+            text.to_uppercase()
+        }
     }
 
     /// `YYYY-MM-DD` as the language writes a date: "24 oct 2026", "Oct 24, 2026".
@@ -118,6 +167,8 @@ mod tests {
                 assert_eq!(placeholders(v), placeholders(t), "{}: {k}", lang.code);
             }
             assert_eq!(table.len(), en.len(), "{}: keys nobody uses", lang.code);
+            let months = table["date.months"].split(' ').count();
+            assert_eq!(months, 12, "{}", lang.code);
         }
     }
 
@@ -126,7 +177,14 @@ mod tests {
         let s = Strings::new("es_ES.UTF-8");
         assert_eq!(s.fmt("card.update", &[("v", "2.0")]), "Actualizar a 2.0");
         assert_eq!(s.get("no.such.key"), "no.such.key");
-        assert_eq!(Strings::new("fr").get("filter.all"), "All");
+        assert_eq!(Strings::new("pt-BR").get("filter.all"), "Todos");
+        assert_eq!(Strings::new("xx").get("filter.all"), "All");
+    }
+
+    #[test]
+    fn turkish_capitals() {
+        assert_eq!(Strings::new("tr").upper("Bilgi ısı"), "BİLGİ ISI");
+        assert_eq!(Strings::new("en").upper("Categories"), "CATEGORIES");
     }
 
     #[test]

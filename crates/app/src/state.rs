@@ -3,6 +3,7 @@
 //! and hands the UI new state.
 
 mod error;
+mod figures;
 mod jobs;
 mod page;
 mod releases;
@@ -11,9 +12,11 @@ use crate::backend::{Backend, Event};
 use crate::http::{FetchError, Http};
 use crate::repos::{self, FeedState, Fetched, Loaded};
 use crate::self_update;
+use figures::Figures;
 use homecraft_core::catalog::{Catalog, Follows, HOMEBREW_CHANNEL, Picked};
 use homecraft_core::category::CategoryMap;
 use homecraft_core::config::{self, Config, ConfigStore, Origin, Settings, SourceKey};
+use homecraft_core::date;
 use homecraft_core::order::Order;
 use homecraft_core::source::{self, Kind};
 use homecraft_ui::app::{Action, App, SettingsView, SourceState, SourceView, host};
@@ -26,7 +29,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub struct State {
     pub app: App,
@@ -62,6 +65,7 @@ pub struct State {
     auto_tried: HashSet<(String, String)>,
     jobs: Jobs,
     releases: Releases,
+    figures: Figures,
     started: Instant,
     first_paint_logged: bool,
     /// The phone page of "Add a source", up only while its panel shows.
@@ -112,6 +116,7 @@ impl State {
             whats_new: false,
             jobs: Jobs::default(),
             releases: Releases::new(),
+            figures: Figures::new(),
             started: Instant::now(),
             first_paint_logged: false,
             page: Page::Off,
@@ -183,8 +188,9 @@ impl State {
         }
         let recorded = self.config.installed_from.clone().into_iter().collect();
         let own = self_update::feed();
+        let repos = self.with_figures();
         let mut catalog = Catalog::build_with_own(
-            self.repos.iter().map(|f| (f.url.as_str(), &f.index)),
+            repos.iter().map(|f| (f.url.as_str(), &f.index)),
             &self.categories,
             &installed,
             &recorded,
@@ -295,13 +301,18 @@ impl State {
         let complete = !preliminary && l.failed() == 0 && self.config.hbc_import.is_none();
         self.status = if preliminary { Vec::new() } else { l.status };
         self.repos = l.repos;
+        self.app.new_since = new_since();
         self.rebuild();
         // With a source missing, another one could pass for it.
         if complete {
             self.record_sources();
         }
         self.refresh_sources();
-        self.ask_dates(!preliminary);
+        // Otherwise after the figures, which bring many of them.
+        if self.app.order() == Order::Date {
+            self.ask_dates(!preliminary);
+        }
+        self.ask_figures(!preliminary);
         if !preliminary {
             self.checked();
         }
@@ -593,9 +604,17 @@ impl State {
     pub fn pump(&mut self) -> bool {
         let page = self.sync_page();
         let releases = self.pump_releases();
+        let figures = self.pump_figures();
         let jobs = self.pump_jobs();
-        page || releases || jobs
+        page || releases || figures || jobs
     }
+}
+
+/// The first day whose releases count as new: three days ago.
+fn new_since() -> String {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let today = now.map_or(0, |d| d.as_secs() / 86_400);
+    date::ymd(today.saturating_sub(3))
 }
 
 /// "owner/repo" when the URL says it (projects, raw GitHub files, release
@@ -1067,6 +1086,106 @@ mod tests {
         assert!(!st.app.reading_dates);
         st.act(Action::SetOrder(Order::Date, false));
         wait(&mut st, |st| st.app.has_date("a", "1.0"));
+    }
+
+    /// Loaded twice, as at every start: what is known must not keep newer
+    /// answers from being asked for.
+    #[test]
+    fn what_a_source_leaves_out_is_looked_up() {
+        const AWESOME: &str = "https://tolgakurtuluss.github.io/awesome-webos/";
+        let sha = |c: &str| c.repeat(64);
+        let search = |names: &[&str]| {
+            let projects: Vec<_> = names
+                .iter()
+                .filter_map(|n| source::project(&format!("https://github.com/{n}")))
+                .collect();
+            source::stars_search(&projects)
+        };
+        let answers = [
+            (
+                format!("{AWESOME}store.json"),
+                r#"{"apps":{"a-4k":{"stars":7,"released":"2026-12-28"}}}"#.to_owned(),
+            ),
+            (
+                format!("{AWESOME}stats.json"),
+                r#"{"apps":{"a-4k":66}}"#.into(),
+            ),
+            (
+                search(&["o/B", "o/old"]),
+                r#"{"items":[{"full_name":"O/b","stargazers_count":3}]}"#.into(),
+            ),
+            (
+                "https://github.com/o/old".into(),
+                "https://github.com/n/new".into(),
+            ),
+            (
+                search(&["n/new"]),
+                r#"{"items":[{"full_name":"n/new","stargazers_count":4}]}"#.into(),
+            ),
+            (format!("length:{}", sha("b")), "2048".into()),
+        ];
+        let mut st = state_with_answers("figures", Config::default(), &answers);
+        let package = |id: &str, repo: &str, more: &str, size: &str| {
+            format!(
+                r#"{{"id":"{id}","title":"{id}"{more},"manifest":{{"id":"{id}","version":"1",
+                "ipkUrl":"https://x.example/{id}.ipk","sourceUrl":"https://github.com/{repo}"{size},
+                "ipkHash":{{"sha256":"{}"}}}}}}"#,
+                sha(id)
+            )
+        };
+        let load = |st: &mut State, preliminary| {
+            let page = r#","fullDescriptionUrl":"apps/a-4k/full_description.html""#;
+            let sources = [
+                (
+                    format!("{AWESOME}apps.json"),
+                    package("a", "o/a", page, r#","ipkSize":9"#),
+                ),
+                (
+                    REPO.to_owned(),
+                    [
+                        package("b", "o/B", "", ""),
+                        package("c", "o/old", "", ""),
+                        package("d", "o/d", r#","stats":{"stars":1,"downloads":2}"#, ""),
+                    ]
+                    .join(","),
+                ),
+            ];
+            let repos = sources.map(|(url, packages)| Fetched {
+                index: parse_index(format!("[{packages}]").as_bytes(), &url).unwrap(),
+                url,
+            });
+            st.loaded(Loaded {
+                repos: repos.into(),
+                status: Vec::new(),
+                generation: st.generation,
+                preliminary,
+                rate_limited: false,
+            });
+        };
+        let of = |st: &State, id: &str| {
+            let p = &st.app.entry(id).unwrap().package;
+            let size = p.manifest.as_ref().unwrap().ipk_size;
+            (p.stars, p.downloads, size)
+        };
+        load(&mut st, false);
+        assert_eq!(
+            of(&st, "a"),
+            (None, None, Some(9)),
+            "the list does not wait"
+        );
+        wait(&mut st, |st| of(st, "b").2.is_some());
+        assert_eq!(of(&st, "a"), (Some(7), Some(66), Some(9)));
+        assert_eq!(of(&st, "b"), (Some(3), None, Some(2048)));
+        assert!(st.app.has_date("a", "1") && !st.app.has_date("b", "1"));
+        assert_eq!(of(&st, "c"), (Some(4), None, None), "renamed");
+        assert_eq!(of(&st, "d"), (Some(1), Some(2), None), "as its source says");
+
+        let newer = r#"{"apps":{"a-4k":{"stars":8}}}"#;
+        st.http
+            .save_for_test(&format!("{AWESOME}store.json"), newer);
+        load(&mut st, false);
+        assert_eq!(of(&st, "a").0, Some(7), "known at once");
+        wait(&mut st, |st| of(st, "a").0 == Some(8));
     }
 
     fn offer_from(st: &mut State, source: &str) {

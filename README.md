@@ -4,7 +4,7 @@ A homebrew catalogue for rooted LG webOS TVs. I made it because I wanted somethi
 
 ![Homecraft](screenshots/home.png)
 
-Apps are grouped by category on the left. You can sort them by name, size, date, downloads or stars, or with your installed ones first, and pin the ones you use most so they stay at the top. Each app's page shows its screenshots and what's new in its latest version.
+Apps are grouped by category on the left. You can sort them by name, size, date, downloads or stars, or with your installed ones first, and pin the ones you use most so they stay at the top. New has the ones released or updated in the last three days. Each app's page shows its screenshots and what's new in its latest version.
 
 When there are updates they show up at the top, with their notes, and you can update one app or all of them at once. If you want, Homecraft can update them by itself, though it never touches the Homebrew Channel. Homecraft updates itself too.
 
@@ -20,7 +20,7 @@ It comes with these sources, and you can turn off any of them in Settings:
 | [Glasshouse](https://github.com/rorygallagher2024/glasshouse) | The Glasshouse dashboard and launchers | On |
 | [webosbrew non-free](https://repo.webosbrew.org) | The apps webosbrew keeps apart because their code isn't public | Off |
 
-There are four styles to pick from in Settings (Classic, Liquid Glass, Material and Mono), and each one has an OLED mode.
+There are four styles to pick from in Settings (Classic, Liquid Glass, Material and Mono), and each one has an OLED mode. It speaks English, Spanish, German, French, Italian, Portuguese (Brazil), Dutch, Polish, Turkish and Russian.
 
 It doesn't replace the Homebrew Channel, it runs on top of it. You need a rooted TV with the Homebrew Channel installed.
 

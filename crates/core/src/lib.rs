@@ -5,6 +5,7 @@
 pub mod catalog;
 pub mod category;
 pub mod config;
+pub mod date;
 pub mod order;
 pub mod repo;
 pub mod source;

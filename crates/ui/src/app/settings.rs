@@ -10,7 +10,6 @@ use super::{
     Action, App, CONTENT_W, CONTENT_X, Ease, Focus, GRID_TOP, H, Hit, Key, SIDEBAR_W, SourceKey, W,
 };
 use crate::gfx::{Gfx, Rect};
-use crate::i18n::LANGUAGES;
 use crate::text::{Fonts, Weight};
 use crate::theme;
 use homecraft_core::order::Order;
@@ -193,13 +192,12 @@ impl App {
                 {
                     self.settings.remove = true;
                 } else if item == Some(Item::Language) {
-                    return Some(self.next_language(1));
+                    self.open_languages();
                 } else if item == Some(Item::Style) {
                     return Some(self.next_theme(1));
                 }
             }
             Key::Left if self.settings.remove => self.settings.remove = false,
-            Key::Left if item == Some(Item::Language) => return Some(self.next_language(-1)),
             Key::Left if item == Some(Item::Style) => return Some(self.next_theme(-1)),
             Key::Left | Key::Back | Key::Backspace => {
                 if self.settings.remove {
@@ -229,7 +227,10 @@ impl App {
             }
             Item::Oled => Some(Action::SetOled(!self.view.oled)),
             Item::AutoUpdate => Some(Action::SetAutoUpdate(!self.view.auto_update)),
-            Item::Language => Some(self.next_language(1)),
+            Item::Language => {
+                self.open_languages();
+                None
+            }
             Item::Style => Some(self.next_theme(1)),
             Item::Header(_) | Item::About => None,
         }
@@ -245,17 +246,9 @@ impl App {
         Action::SetTheme(themes[next].id.to_owned())
     }
 
-    fn next_language(&self, step: isize) -> Action {
-        // The first choice is to follow the TV.
-        let choices: Vec<Option<&str>> = std::iter::once(None)
-            .chain(LANGUAGES.iter().map(|l| Some(l.code)))
-            .collect();
-        let cur = choices
-            .iter()
-            .position(|l| *l == self.view.language.as_deref())
-            .unwrap_or(0) as isize;
-        let next = choices[(cur + step).rem_euclid(choices.len() as isize) as usize];
-        Action::SetLanguage(next.map(str::to_owned))
+    #[cfg(test)]
+    pub(super) fn on_language_row(&self) -> bool {
+        self.items().get(self.settings.index) == Some(&Item::Language)
     }
 
     pub(super) fn url_key(&mut self, key: Key) -> Option<Action> {
@@ -350,7 +343,7 @@ impl App {
                 Item::Header(k) => {
                     fonts.draw(
                         gfx,
-                        &self.strings.get(k).to_uppercase(),
+                        &self.strings.upper(self.strings.get(k)),
                         CONTENT_X + 4.0,
                         y + 22.0,
                         16.0,
@@ -419,12 +412,7 @@ impl App {
                         "settings.language",
                         "settings.language_hint",
                     );
-                    let chosen = self.view.language.as_deref();
-                    let value = LANGUAGES
-                        .iter()
-                        .find(|l| Some(l.code) == chosen)
-                        .map_or(self.strings.get("settings.language_auto"), |l| l.name);
-                    let label = format!("‹  {value}  ›");
+                    let label = format!("{}  ›", self.language_name());
                     let w = fonts.measure(&label, 21.0, Weight::Semibold);
                     fonts.draw(
                         gfx,
